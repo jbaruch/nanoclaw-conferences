@@ -1,11 +1,11 @@
 ---
 name: check-cfps
-description: Finds open CFPs relevant to Baruch across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in cfp-state.json. Use when Baruch asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, or where to submit a talk proposal.
+description: Finds open CFPs relevant to Baruch across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in cfp-state.json. Use when Baruch asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, where to submit a talk proposal, or asks to submit to a named conference.
 ---
 
 # Check CFPs (with State Management)
 
-Process steps in order. Do not skip ahead.
+For an explicit interactive submission request to a named conference, read `references/state-management.md` under User feedback actions and follow the submission row instead of running discovery. Otherwise process steps in order. Do not skip ahead.
 
 Fetches open CFPs from multiple sources via `scripts/check-cfps-fetch.py`, applies routing + AI-based relevance analysis in Step 6, and maintains persistent state across sessions. The fetcher owns source-list and blocklist filtering; tier-based routing (including the javaconferences.org auto-approve path) is the agent's work in Step 6.
 

@@ -14,15 +14,22 @@ Referenced from `check-cfps` SKILL.md ("State Management"). Full schema lives at
 
 ## User feedback actions
 
-Every row MUST also set `user_actioned: true`.
+Every state update below MUST also set `user_actioned: true`. Offering submission choices is not a state update.
 
 | User input | Action |
 |-----------|-------|
+| «подавай на [conf]» / "submit to [conf]" | Follow the proposal-selection flow below before submitting. |
 | "sent to [conf]" / "submitted to [conf]" | `status: sent`, `user_actioned: true`, update `updated` |
 | "not interested [conf]" / "skip [conf]" | `status: dismissed`, `user_actioned: true` |
 | "remind me [N] days before deadline [conf]" | `status: remind`, `remind_before_days: N`, `user_actioned: true` |
 | "remind me about [conf] in a week" | `status: remind`, `remind_before_days: 7`, `user_actioned: true` |
 | "show again [conf]" | remove entry from cfp-state.json (clears `user_actioned`) |
+
+### Select talks for this CFP
+
+1. Read the current CFP page, FAQ, or Sessionize event for its per-speaker proposal limit and tracks. Tell Baruch the verified limit, or say no limit is stated on the pages you could read. If the CFP could not be read, say so and stop before submission.
+2. Match the current-season talk catalog against this CFP's tracks. Offer each fitting proposal up to the cap in an `owner.answer.v1` card, with «Все подходящие» as the default for the offered set. Never reuse the last conference's set. If none fit, tell Baruch and stop.
+3. Submit only after Baruch selects. Add Leonid as co-speaker when submitting “The Case of the Missing Bottleneck”. Record confirmed submissions using the sent action above.
 
 ## Calibration
 
