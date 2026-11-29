@@ -5,7 +5,7 @@ description: Finds open CFPs relevant to Baruch across Java/AI/developer confere
 
 # Check CFPs (with State Management)
 
-For an explicit interactive submission request to a named conference, read `references/state-management.md` under User feedback actions and follow the submission row instead of running discovery. Otherwise process steps in order. Do not skip ahead.
+Process steps in order. Do not skip ahead.
 
 Fetches open CFPs from multiple sources via `scripts/check-cfps-fetch.py`, applies routing + AI-based relevance analysis in Step 6, and maintains persistent state across sessions. The fetcher owns source-list and blocklist filtering; tier-based routing (including the javaconferences.org auto-approve path) is the agent's work in Step 6.
 
@@ -23,9 +23,15 @@ Fetches open CFPs from multiple sources via `scripts/check-cfps-fetch.py`, appli
 
 The skill's write invariants (dedup-artifact ban, immutable `user_actioned`, dismissal-reason discipline, `last_verified` surfacing gate, no-silent-defer, budget-low-is-not-a-defer-reason) and the Step 5 verification-failure protocol (`_verify_failed`, `⚠️ STALE DATA` prefix, caller-visible counts) live in `references/contracts.md`. Read once, apply throughout.
 
-## Step 1 — Resume guard
+## Step 1 — Select the CFP workflow
 
-Run this first, before any other step. This pipeline can be interrupted mid-run by a token-limit continuation. To resume from disk instead of reconstructing the working set from chat history, open (or start) the run's checkpoint store:
+For an explicit interactive submission request to a named conference, read the submission row in the reference below, follow it, and finish here. Do not run discovery for this request.
+
+```text
+references/state-management.md
+```
+
+For discovery, start with the resume guard. This pipeline can be interrupted mid-run by a token-limit continuation. To resume from disk instead of reconstructing the working set from chat history, open (or start) the run's checkpoint store:
 
 ```bash
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py begin
