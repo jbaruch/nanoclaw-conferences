@@ -805,12 +805,18 @@ def test_all_null_cfp_links_stay_a_filtered_feed(check_cfps_fetch, monkeypatch, 
 
 
 def test_undecodable_by_recursion_is_a_format_failure(check_cfps_fetch, monkeypatch, capsys):
-    """A decoder failure is a decoder failure whatever it raises: a document
-    nested past the interpreter's limit yields `malformed_feed`, not an
-    escaping traceback that leaves the caller no health record at all."""
+    """A decoder recursion failure must emit feed health instead of escaping."""
     module, _, _ = check_cfps_fetch
-    deeply_nested = "[" * 20000 + "]" * 20000
-    _patch_urlopen(monkeypatch, source_a=deeply_nested, source_b=[])
+    feed = "[[]]"
+    loads = json.loads
+
+    def load_feed(body, *args, **kwargs):
+        if body == feed:
+            raise RecursionError("decoder nesting limit")
+        return loads(body, *args, **kwargs)
+
+    _patch_urlopen(monkeypatch, source_a=feed, source_b=[])
+    monkeypatch.setattr(module.json, "loads", load_feed)
 
     code, out, _ = _run(module, monkeypatch, capsys)
     payload = json.loads(out)
