@@ -7,8 +7,5 @@
     "skills/check-cfps",
     "skills/nightly-cfp-sync",
     "skills/conference-followups"
-  ],
-  "rules": [
-    "rules/nanoclaw-skill-root.md"
   ]
 }

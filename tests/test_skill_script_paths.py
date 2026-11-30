@@ -1,5 +1,5 @@
 """Every script command path in this plugin's skills resolves to a co-shipped
-script (`rules/nanoclaw-skill-root.md`).
+script.
 
 NanoClaw mounts each skill at `/home/node/.claude/skills/tessl__<skill>/`;
 a command block naming `.../tessl__<skill>/scripts/<file>` must point at
@@ -28,9 +28,13 @@ DECLARED = re.compile(r"^/home/node/\.claude/skills/tessl__[a-z0-9-]+/scripts/[A
 
 def _authored_scope() -> list[Path]:
     files: list[Path] = []
-    for skill in ("check-cfps", "nightly-cfp-sync"):
-        files.append(REPO_ROOT / "skills" / skill / "SKILL.md")
-        files.extend(sorted((REPO_ROOT / "skills" / skill / "references").glob("*.md")))
+    manifest = json.loads((REPO_ROOT / ".tessl-plugin" / "plugin.json").read_text())
+    for skill in manifest["skills"]:
+        root = REPO_ROOT / skill
+        if not (root / "scripts").is_dir():
+            continue
+        files.append(root / "SKILL.md")
+        files.extend(sorted((root / "references").glob("*.md")))
     return [f for f in files if f.exists()]
 
 
@@ -63,15 +67,6 @@ def test_every_mount_path_names_a_shipped_skill_script_or_explicit_reference():
             assert target.suffix == ".md"
             assert target.relative_to(REPO_ROOT).as_posix() in source.read_text(encoding="utf-8")
         assert target.is_file(), f"{source.relative_to(REPO_ROOT)}: {tail} has no co-shipped file"
-
-
-def test_the_rule_lists_every_shipped_skill_with_scripts():
-    manifest = json.loads((REPO_ROOT / ".tessl-plugin" / "plugin.json").read_text(encoding="utf-8"))
-    rule = (REPO_ROOT / "rules" / "nanoclaw-skill-root.md").read_text(encoding="utf-8")
-    scripted = [s for s in manifest["skills"] if (REPO_ROOT / s / "scripts").is_dir()]
-    assert scripted
-    for skill in scripted:
-        assert f"`{Path(skill).name}`" in rule
 
 
 def _tokens(line: str) -> list[str]:
@@ -126,7 +121,7 @@ def test_the_invocation_scan_finds_the_commands():
 
 
 def test_every_script_invocation_uses_the_declared_mount_root():
-    """The rule allows no other root: a `.tessl/plugins/...`, a repo-relative
+    """NanoClaw mounts no other root: a `.tessl/plugins/...`, a repo-relative
     `skills/...`, an abbreviated `.../`, or a `$HOME` path all fail here."""
     for source, script in _invocations():
         assert DECLARED.match(script), (

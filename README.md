@@ -64,7 +64,6 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Rule | Description |
 |---|---|
-| [nanoclaw-skill-root](rules/nanoclaw-skill-root.md) | Command blocks run co-shipped scripts through NanoClaw's skill mount, `/home/node/.claude/skills/tessl__<skill>/scripts/<file>`, the only skill root an agent container has. |
 
 ## Skills
 
