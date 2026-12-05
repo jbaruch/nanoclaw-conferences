@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.19 — 2026-12-05
+
+- fix(cfp): distinguish open calls from unconfirmed web leads (#134)
+
 ## 0.2.18 — 2026-11-30
 
 - ci: test decoder failure independently of Python nesting limits (#132)
