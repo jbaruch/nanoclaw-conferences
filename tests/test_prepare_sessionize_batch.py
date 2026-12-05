@@ -3,9 +3,10 @@
 Contract (Step 5 batch prep):
   - Routes entries by effective source — explicit `source`, else the
     `cfp_url` host inference shared with backfill-source.py.
-  - Only `sessionize-speaker-api` entries are batched; the slug is the
-    new candidate's own slug, else the first `cfp_url` path segment.
-  - Sessionize entries with no derivable slug are reported unverifiable.
+  - Only `sessionize-speaker-api` entries are batched. Stored rows use the
+    first `cfp_url` path segment; new candidates can also pass a slug.
+  - Entries with no derivable slug, or new candidates with conflicting
+    explicit and URL slugs, are reported unverifiable.
   - Emits a deduped slug list plus join tables; pure stdin->stdout JSON.
 """
 
@@ -86,19 +87,21 @@ def test_stored_entry_ignores_provided_slug_and_derives_from_cfp_url(
     assert out["sessionize"][0]["slug"] == "devoxx-be-2026"
 
 
-def test_new_candidate_keeps_its_own_slug(prepare_sessionize_batch):
+def test_new_candidate_with_conflicting_url_is_unverifiable(prepare_sessionize_batch):
     out = prepare_sessionize_batch.prepare(
         [
             {
-                "id": "jfokus-2026",
+                "id": "mismatched",
                 "cohort": "new",
-                "slug": "jfokus-2026",
-                "cfp_url": "https://sessionize.com/something-else/",
+                "slug": "edition-a",
+                "cfp_url": "https://sessionize.com/edition-b/",
             }
         ]
     )
-    # New candidates' own slug is authoritative.
-    assert out["slugs"] == ["jfokus-2026"]
+    assert out["slugs"] == []
+    assert out["sessionize"] == []
+    assert out["non_sessionize"] == []
+    assert out["unverifiable"] == [{"id": "mismatched", "cohort": "new"}]
 
 
 def test_non_sessionize_host_routes_to_non_sessionize_branch(

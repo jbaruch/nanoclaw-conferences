@@ -15,12 +15,10 @@ source of truth for the host table). Only entries whose effective source
 is `sessionize-speaker-api` are batched; everything else is the agent's
 non-Sessionize branch.
 
-Slug derivation: a new candidate already carries its slug (from Step 2);
-a stored entry's slug is the first path segment of `cfp_url`
-(`urlparse(cfp_url).path.strip("/").split("/")[0]`), NOT its dict key,
-which drifts from the URL slug. A Sessionize entry whose `cfp_url` is
-missing or unparseable yields no slug and is reported as unverifiable so
-the caller applies the verification-failure protocol to it directly.
+Slug derivation: stored entries use the first path segment of `cfp_url`,
+never a supplied slug or the state key. New candidates can supply a slug,
+but if the URL also yields a slug, the two must match. A conflict or an
+entry with no derivable slug is reported as unverifiable and is not batched.
 
 Input (stdin, JSON array):
   [{"id": "<state key or candidate id>",
@@ -79,17 +77,8 @@ def effective_source(entry: dict) -> str | None:
     return infer_source(entry.get("cfp_url", ""))
 
 
-def derive_slug(entry: dict) -> str | None:
-    """The slug for an entry. A new candidate's own `slug` is authoritative
-    (Step 2 extracted it from cfpLink); a stored row's slug is ALWAYS the
-    first `cfp_url` path segment — never a passed-in `slug`, which may be the
-    drifted dict key and would 404. None when no slug can be derived."""
-    if entry.get("cohort") == "new":
-        existing = entry.get("slug")
-        if isinstance(existing, str) and existing:
-            return existing
-    cfp_url = entry.get("cfp_url")
-    if not cfp_url or not isinstance(cfp_url, str):
+def _slug_from_url(cfp_url: object) -> str | None:
+    if not isinstance(cfp_url, str) or not cfp_url:
         return None
     try:
         parsed = urlparse(cfp_url)
@@ -98,12 +87,25 @@ def derive_slug(entry: dict) -> str | None:
     # Require a real scheme + host. A scheme-less string like
     # "sessionize.com/foo" lands entirely in `.path`, so the first segment
     # would be the host ("sessionize.com") — a bogus slug that 404s. Treat
-    # it as no-slug (caller marks it unverifiable). Matches the scheme +
-    # netloc gate in audit-sessionize-key-drift.py.
+    # it as no URL slug. Matches the scheme + netloc gate in
+    # audit-sessionize-key-drift.py.
     if not parsed.scheme or not parsed.netloc:
         return None
     first = parsed.path.strip("/").split("/")[0]
     return first or None
+
+
+def derive_slug(entry: dict) -> str | None:
+    """Return the slug to verify, or None if missing or conflicting."""
+    url_slug = _slug_from_url(entry.get("cfp_url"))
+    if entry.get("cohort") == "new":
+        explicit_slug = entry.get("slug")
+        if isinstance(explicit_slug, str) and explicit_slug:
+            # Never verify one edition while the candidate links to another.
+            if url_slug is not None and url_slug != explicit_slug:
+                return None
+            return explicit_slug
+    return url_slug
 
 
 def prepare(entries: list) -> dict:
