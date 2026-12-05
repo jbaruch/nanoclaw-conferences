@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.21 — 2026-12-05
+
+- feat(cfp): verify interactive Sessionize leads before intake (#136)
+
 ## 0.2.20 — 2026-12-05
 
 - feat(cfp): use verified X leads as advisory evidence (#135)
