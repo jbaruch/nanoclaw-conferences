@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.20 — 2026-12-05
+
+- feat(cfp): use verified X leads as advisory evidence (#135)
+
 ## 0.2.19 — 2026-12-05
 
 - fix(cfp): distinguish open calls from unconfirmed web leads (#134)
