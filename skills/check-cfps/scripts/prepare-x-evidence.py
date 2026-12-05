@@ -5,6 +5,7 @@ Reads JSON from stdin and writes a report to stdout. An invalid snapshot
 exits 1. No network or state access, CFP matching, or candidate generation.
 """
 
+import argparse
 import json
 import re
 import sys
@@ -84,12 +85,26 @@ def prepare(snapshot: object, *, now: datetime) -> dict:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser.add_argument(
+        "--now",
+        help="Use a fixed UTC instant (YYYY-MM-DDTHH:MM:SSZ) instead of the current UTC time.",
+    )
+    args = parser.parse_args()
+    if args.now is None:
+        now = datetime.now(UTC)
+    else:
+        try:
+            now = datetime.strptime(args.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            parser.error("--now must be a UTC instant of the form YYYY-MM-DDTHH:MM:SSZ")
+
     try:
         snapshot = json.load(sys.stdin)
     except (ValueError, RecursionError):
         snapshot = None
     try:
-        report = prepare(snapshot, now=datetime.now(UTC))
+        report = prepare(snapshot, now=now)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

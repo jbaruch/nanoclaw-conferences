@@ -11,6 +11,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/prepare-x-evidence.py"
 PREPARE = run_path(str(SCRIPT))["prepare"]
 NOW = datetime(2026, 12, 4, 18, tzinfo=UTC)
+COMMAND = (sys.executable, str(SCRIPT), "--now", NOW.strftime("%Y-%m-%dT%H:%M:%SZ"))
 SKILL = SCRIPT.parent.parent / "SKILL.md"
 SNAPSHOT_PATH = "/workspace/group/state/social/x-conference-evidence.json"
 RECEIVER_MOUNT = "/home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py"
@@ -41,7 +42,7 @@ def report(*entries, invalid=0, outside=0, conflicts=()):
 
 def run(raw, tmp_path):
     return subprocess.run(
-        [sys.executable, str(SCRIPT)],
+        COMMAND,
         input=raw,
         capture_output=True,
         text=True,
@@ -53,8 +54,7 @@ def run(raw, tmp_path):
 @pytest.mark.parametrize("case", ["missing", "malformed", "empty", "stale", "fresh-duplicate"])
 def test_step_4_public_snapshot_is_optional(case, tmp_path):
     local = tmp_path / "x-conference-evidence.json"
-    stamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    fresh = pointer(first_seen_for=stamp)
+    fresh = pointer()
     payloads = {
         "malformed": "{",
         "empty": json.dumps(snapshot()),
@@ -70,7 +70,7 @@ def test_step_4_public_snapshot_is_optional(case, tmp_path):
     step_4 = SKILL.read_text(encoding="utf-8").split("## Step 4", 1)[1].split("## Step 5", 1)[0]
     command = step_4.split("```bash\n", 1)[1].split("```", 1)[0]
     command = command.replace(SNAPSHOT_PATH, shlex.quote(str(local))).replace(
-        f"python3 {RECEIVER_MOUNT}", shlex.join([sys.executable, str(SCRIPT)])
+        f"python3 {RECEIVER_MOUNT}", shlex.join(COMMAND)
     )
     result = subprocess.run(
         ["bash", "-e", "-c", command], cwd=tmp_path, capture_output=True, text=True, check=False
@@ -91,8 +91,7 @@ def test_step_4_public_snapshot_is_optional(case, tmp_path):
 
 @pytest.mark.parametrize("copies", [1, 2], ids=["valid-pointer", "duplicate-pointer"])
 def test_cli_reads_producer_shape_and_writes_only_stdout(tmp_path, copies):
-    stamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    entry = pointer(first_seen_for=stamp, author="202")
+    entry = pointer(author="202")
     state = tmp_path / "cfp-state.json"
     original = '{"jvm-workshop-2027":{"deadline":"2026-12-20","user_actioned":true}}'
     state.write_text(original, encoding="utf-8")
@@ -105,8 +104,7 @@ def test_cli_reads_producer_shape_and_writes_only_stdout(tmp_path, copies):
 
 
 def test_valid_pointer_cannot_replace_a_sessionize_verification_cohort(tmp_path, monkeypatch):
-    stamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    advisory = run(json.dumps(snapshot(pointer(first_seen_for=stamp))), tmp_path)
+    advisory = run(json.dumps(snapshot(pointer())), tmp_path)
     assert advisory.returncode == 0, advisory.stderr
     (entry,) = json.loads(advisory.stdout)["pointers"]
 
@@ -233,6 +231,20 @@ def test_missing_snapshot_produces_no_advisory_output_or_files(tmp_path):
     assert result.stdout == ""
     assert "Expected a Socials schema-1 pointer snapshot" in result.stderr
     assert not list(tmp_path.iterdir())
+
+
+def test_cli_rejects_an_invalid_clock_override(tmp_path):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--now", "2026-12-04T18:00:00"],
+        input=json.dumps(snapshot(pointer())),
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--now must be a UTC instant" in result.stderr
 
 
 def test_empty_snapshot_is_valid():

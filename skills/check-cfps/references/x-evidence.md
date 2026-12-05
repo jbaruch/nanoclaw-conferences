@@ -36,16 +36,16 @@ slash, removed in output. No query, fragment, port, or other path is accepted.
 
 - `pointers` contains advisory entries only. The helper relies on Socials
   to establish public visibility and never reopens the post.
-- `invalid_rows` counts malformed rows. `out_of_window_rows` counts otherwise
-  valid rows outside the inclusive four-day window ending at read time.
-- Duplicate fresh entries collapse by native post ID. `conflicting_ids`
-  lists IDs dropped because fresh entries disagree after URL normalization.
-  This helper keeps no history across invocations.
+- `invalid_rows` counts malformed rows. `out_of_window_rows` counts valid rows
+  outside the retention window.
+- `conflicting_ids` lists post IDs omitted due to conflicts.
 
-An empty `entries` list or a snapshot containing only stale entries yields an
-empty `pointers` list and no confirmed X coverage, even when the helper exits 0.
-Exit 0 does not confirm that discovery ran. The snapshot carries no
-occurrence-level coverage outcome.
+See [`prepare-x-evidence.py`](../scripts/prepare-x-evidence.py) for the
+`RETENTION` constant and the filtering, deduplication, and conflict handling
+in `prepare`. The helper keeps no history across invocations.
+
+The helper can exit 0 with an empty `pointers` list. Exit 0 does not confirm
+that discovery ran. The snapshot carries no occurrence-level coverage outcome.
 A missing, malformed, or unsupported snapshot is an input error.
 
 ## Optional use in the CFP run
