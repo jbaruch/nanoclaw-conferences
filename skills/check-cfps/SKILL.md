@@ -264,7 +264,7 @@ Format:
 
 If no open/approved CFPs: return nothing (wrap in `<internal>`).
 
-Optional X leads may add a separate advisory note to an already selected CFP only if Step 5 freshly verified its Sessionize deadline and the pointer matches an official submission URL already observed independently for that exact edition (ignore only a trailing slash). For example, Step 2's original candidate `cfp_url` comes directly from Sessionize's `cfpLink`. The normalized Step 5 URL alone is not evidence of observation, even if it matches exactly, because the verifier may have synthesized it from the slug. A stored URL with unknown provenance does not qualify either. If independent URL evidence is missing or attribution is ambiguous, omit the note without making another lookup. The note does not change eligibility, order, deadline, `Submit` URL, or `bot_notes`. Never show unmatched pointers as CFPs.
+Optional X leads may add a separate advisory note to an already selected CFP only if Step 5 freshly verified its Sessionize deadline and the pointer matches an official submission URL already observed independently for that exact edition (ignore only a trailing slash). Do not treat a normalized verifier URL or a stored URL of unknown provenance as independent evidence. If independent URL evidence is missing or attribution is ambiguous, omit the note without making another lookup. The note does not change eligibility, order, deadline, `Submit` URL, or `bot_notes`. Never show unmatched pointers as CFPs.
 
 ## Step 10 — Output
 

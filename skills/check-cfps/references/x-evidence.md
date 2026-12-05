@@ -12,7 +12,8 @@ metadata. The current Admin publisher uses a schema-1 rolling snapshot at
 `/workspace/group/state/social/x-conference-evidence.json` with only
 `schema_version` and `entries`. Step 4 also consumes this existing public
 snapshot when it is readable in the current workspace. The integration does
-not deliver the file or change its producer. The snapshot does not supply
+not deliver the file or change its producer. The [Admin owner contract](https://github.com/jbaruch/nanoclaw-admin/blob/27ff39c0/skills/social/state-schema.md)
+allows this read-only consumer in its own group (Admin 0.6.368). The snapshot does not supply
 official CFP records. Do not assume the path exists, read private Socials
 state, or rerun discovery to obtain evidence.
 
