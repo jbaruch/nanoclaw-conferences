@@ -16,14 +16,15 @@ is `sessionize-speaker-api` are batched; everything else is the agent's
 non-Sessionize branch.
 
 Slug derivation: stored entries use the first path segment of `cfp_url`,
-never a supplied slug or the state key. New candidates can supply a slug,
-but if the URL also yields a slug, the two must match. A conflict or an
-entry with no derivable slug is reported as unverifiable and is not batched.
+never a supplied slug or the state key. New candidates can use an explicit
+slug alone only when `cfp_url` is omitted. A supplied URL must be an HTTP(S)
+Sessionize event URL, and its slug must match any explicit slug. An invalid
+URL, a conflict, or a missing slug is reported as unverifiable and not batched.
 
 Input (stdin, JSON array):
   [{"id": "<state key or candidate id>",
     "cohort": "new" | "stored",
-    "cfp_url": "<url>",
+    "cfp_url": "<url or omitted>",
     "source": "<source or omitted/null>",
     "slug": "<slug or omitted/null>"}, ...]
 
@@ -77,8 +78,13 @@ def effective_source(entry: dict) -> str | None:
     return infer_source(entry.get("cfp_url", ""))
 
 
-def _slug_from_url(cfp_url: object) -> str | None:
+def _slug_from_url(cfp_url: object, *, new_candidate: bool = False) -> str | None:
     if not isinstance(cfp_url, str) or not cfp_url:
+        return None
+    # urlparse can silently strip whitespace and control characters.
+    if new_candidate and any(
+        char.isspace() or ord(char) < 32 or char in "\\\x7f" for char in cfp_url
+    ):
         return None
     try:
         parsed = urlparse(cfp_url)
@@ -91,20 +97,29 @@ def _slug_from_url(cfp_url: object) -> str | None:
     # audit-sessionize-key-drift.py.
     if not parsed.scheme or not parsed.netloc:
         return None
+    if new_candidate:
+        default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+        if default_port is None or parsed.netloc.lower() not in (
+            "sessionize.com",
+            f"sessionize.com:{default_port}",
+        ):
+            return None
     first = parsed.path.strip("/").split("/")[0]
     return first or None
 
 
 def derive_slug(entry: dict) -> str | None:
-    """Return the slug to verify, or None if missing or conflicting."""
-    url_slug = _slug_from_url(entry.get("cfp_url"))
-    if entry.get("cohort") == "new":
-        explicit_slug = entry.get("slug")
-        if isinstance(explicit_slug, str) and explicit_slug:
-            # Never verify one edition while the candidate links to another.
-            if url_slug is not None and url_slug != explicit_slug:
-                return None
-            return explicit_slug
+    """Return the slug to verify, or None if missing, invalid, or conflicting."""
+    if entry.get("cohort") != "new":
+        return _slug_from_url(entry.get("cfp_url"))
+    explicit_slug = entry.get("slug")
+    has_explicit_slug = isinstance(explicit_slug, str) and bool(explicit_slug)
+    if "cfp_url" not in entry:
+        return explicit_slug if has_explicit_slug else None
+    url_slug = _slug_from_url(entry["cfp_url"], new_candidate=True)
+    # Never verify one edition while the candidate links to another.
+    if has_explicit_slug and url_slug != explicit_slug:
+        return None
     return url_slug
 
 

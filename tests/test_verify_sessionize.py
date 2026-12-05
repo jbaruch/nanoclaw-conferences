@@ -190,6 +190,34 @@ def test_conflicting_new_candidate_cannot_inherit_verified_edition(verify_sessio
     assert decisions["stored"]["deadline"] == "2999-11-30"
 
 
+def test_invalid_new_candidate_urls_fail_without_fetching(verify_sessionize, monkeypatch):
+    module, run_dir = verify_sessionize
+    captured: list = []
+    _patch_fetch(monkeypatch, capture=captured)
+    entries = [
+        {
+            **_entry(entry_id, "edition-a", cohort="new"),
+            "slug": "edition-a",
+            "cfp_url": cfp_url,
+        }
+        for entry_id, cfp_url in [
+            ("malformed", "sessionize.com/edition-b"),
+            ("foreign", "https://other.example/edition-a/"),
+        ]
+    ]
+
+    out = _drive(module, entries, "event-key", run_dir)
+
+    assert captured == []
+    assert out["decisions"] == [
+        {"id": entry["id"], "cohort": "new", "action": "verify_failed"} for entry in entries
+    ]
+    evidence = _evidence(run_dir)
+    assert evidence["sessionize_total"] == evidence["verify_failed"] == 2
+    assert evidence["slugs_expected"] == evidence["verified"] == 0
+    assert evidence["live_call"] is False
+
+
 def test_per_slug_failure_isolated_not_cohort_wide(verify_sessionize, monkeypatch):
     module, run_dir = verify_sessionize
     # conf-a fails; conf-b succeeds. The failure must not sink conf-b.
