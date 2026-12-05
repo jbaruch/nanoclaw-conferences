@@ -47,6 +47,9 @@ Sessionize outage, cannot report a clean success
 (jbaruch/nanoclaw-conferences#8).
 
 Failure handling — never substitute remembered verdicts:
+  * A new candidate whose explicit slug conflicts with the slug in its
+    submission URL is unverifiable. Apply marks it `verify_failed` without
+    fetching either slug on its behalf, and Step 5 drops it from the pool.
   * A slug whose fetch fails -> `{slug, error}` -> apply marks it
     `verify_failed` (Step 8 persists the `⚠️ STALE DATA` markers,
     `last_verified` untouched). A total outage makes every entry verify_failed,
@@ -264,8 +267,8 @@ def drive(prep: dict, base: str, api_key: str, run_dir: Path) -> dict:
     summary = applied["summary"]
     # `sessionize_total` is the full Sessionize cohort that needed verification
     # this run — entries WITH a fetchable slug (`prep["sessionize"]`) PLUS
-    # Sessionize-sourced entries with no derivable slug (`prep["unverifiable"]`,
-    # which apply resolves to verify_failed). The stamp gate keys on this, not
+    # unverifiable Sessionize entries (`prep["unverifiable"]`, which apply
+    # resolves to verify_failed). The stamp gate keys on this, not
     # on `slugs_expected` (unique fetchable slugs): an unverifiable-only cohort
     # has slugs_expected==0 yet must NOT count as "nothing to verify", or a run
     # that resolved nothing would advance the heartbeat (jbaruch/nanoclaw-conferences#8,

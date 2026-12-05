@@ -23,6 +23,7 @@ import email.message
 import io
 import json
 import urllib.error
+from datetime import UTC, datetime
 
 import pytest
 
@@ -142,6 +143,91 @@ def test_live_response_verifies_and_records_evidence(verify_sessionize, monkeypa
     assert out["evidence"]["live_call"] is True
     assert out["evidence"]["verified"] == 1
     assert _evidence(run_dir)["verified"] == 1
+
+
+def test_conflicting_new_candidate_cannot_inherit_verified_edition(verify_sessionize, monkeypatch):
+    module, run_dir = verify_sessionize
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2024, 10, 1, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", FrozenDateTime)
+    deadline_a = "2024-12-31"
+    deadline_b = "2024-11-30"
+
+    def edition(slug, deadline):
+        return {
+            "name": f"Synthetic {slug}",
+            "cfpLink": f"https://sessionize.com/{slug}/",
+            "cfpDates": {"endUtc": f"{deadline}T23:59:59Z", "end": deadline},
+        }
+
+    captured: list = []
+    _patch_fetch(
+        monkeypatch,
+        by_slug={
+            "edition-a": edition("edition-a", deadline_a),
+            "edition-b": edition("edition-b", deadline_b),
+        },
+        capture=captured,
+    )
+    entries = [
+        {**_entry("mismatched", "edition-b", cohort="new"), "slug": "edition-a"},
+        {
+            "id": "slug-only",
+            "cohort": "new",
+            "source": "sessionize-speaker-api",
+            "slug": "edition-a",
+        },
+        {**_entry("stored", "edition-b"), "slug": "edition-a"},
+    ]
+
+    out = _drive(module, entries, "event-key", run_dir)
+
+    assert sorted(url for url, _ in captured) == [
+        f"{_BASE}/event?slug=edition-a",
+        f"{_BASE}/event?slug=edition-b",
+    ]
+    decisions = {d["id"]: d for d in out["decisions"]}
+    assert decisions["mismatched"] == {
+        "id": "mismatched",
+        "cohort": "new",
+        "action": "verify_failed",
+    }
+    assert decisions["slug-only"]["action"] == "verified"
+    assert decisions["slug-only"]["deadline"] == deadline_a
+    assert decisions["stored"]["action"] == "verified"
+    assert decisions["stored"]["deadline"] == deadline_b
+
+
+def test_invalid_new_candidate_urls_fail_without_fetching(verify_sessionize, monkeypatch):
+    module, run_dir = verify_sessionize
+    captured: list = []
+    _patch_fetch(monkeypatch, capture=captured)
+    entries = [
+        {
+            **_entry(entry_id, "edition-a", cohort="new"),
+            "slug": "edition-a",
+            "cfp_url": cfp_url,
+        }
+        for entry_id, cfp_url in [
+            ("malformed", "sessionize.com/edition-b"),
+            ("foreign", "https://other.example/edition-a/"),
+        ]
+    ]
+
+    out = _drive(module, entries, "event-key", run_dir)
+
+    assert captured == []
+    assert out["decisions"] == [
+        {"id": entry["id"], "cohort": "new", "action": "verify_failed"} for entry in entries
+    ]
+    evidence = _evidence(run_dir)
+    assert evidence["sessionize_total"] == evidence["verify_failed"] == 2
+    assert evidence["slugs_expected"] == evidence["verified"] == 0
+    assert evidence["live_call"] is False
 
 
 def test_per_slug_failure_isolated_not_cohort_wide(verify_sessionize, monkeypatch):

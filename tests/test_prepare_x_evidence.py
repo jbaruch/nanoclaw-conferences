@@ -68,7 +68,11 @@ def test_step_4_public_snapshot_is_optional(case, tmp_path):
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
     step_4 = SKILL.read_text(encoding="utf-8").split("## Step 4", 1)[1].split("## Step 5", 1)[0]
-    command = step_4.split("```bash\n", 1)[1].split("```", 1)[0]
+    command = next(
+        block.split("```", 1)[0]
+        for block in step_4.split("```bash\n")[1:]
+        if RECEIVER_MOUNT in block.split("```", 1)[0]
+    )
     command = command.replace(SNAPSHOT_PATH, shlex.quote(str(local))).replace(
         f"python3 {RECEIVER_MOUNT}", shlex.join(COMMAND)
     )

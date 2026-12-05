@@ -3,9 +3,11 @@
 Contract (Step 5 batch prep):
   - Routes entries by effective source — explicit `source`, else the
     `cfp_url` host inference shared with backfill-source.py.
-  - Only `sessionize-speaker-api` entries are batched; the slug is the
-    new candidate's own slug, else the first `cfp_url` path segment.
-  - Sessionize entries with no derivable slug are reported unverifiable.
+  - Only `sessionize-speaker-api` entries are batched. Stored rows use the
+    first `cfp_url` path segment. New candidates can pass a slug alone
+    or a Sessionize URL whose slug agrees with any explicit slug.
+  - Entries with no derivable slug, or new candidates with an invalid
+    supplied URL or conflicting slugs, are reported unverifiable.
   - Emits a deduped slug list plus join tables; pure stdin->stdout JSON.
 """
 
@@ -13,6 +15,8 @@ from __future__ import annotations
 
 import io
 import json
+
+import pytest
 
 
 def _run(module, monkeypatch, capsys, stdin: str):
@@ -86,19 +90,84 @@ def test_stored_entry_ignores_provided_slug_and_derives_from_cfp_url(
     assert out["sessionize"][0]["slug"] == "devoxx-be-2026"
 
 
-def test_new_candidate_keeps_its_own_slug(prepare_sessionize_batch):
+def test_new_candidate_with_conflicting_url_is_unverifiable(prepare_sessionize_batch):
     out = prepare_sessionize_batch.prepare(
         [
             {
-                "id": "jfokus-2026",
+                "id": "mismatched",
                 "cohort": "new",
-                "slug": "jfokus-2026",
-                "cfp_url": "https://sessionize.com/something-else/",
+                "slug": "edition-a",
+                "cfp_url": "https://sessionize.com/edition-b/",
             }
         ]
     )
-    # New candidates' own slug is authoritative.
-    assert out["slugs"] == ["jfokus-2026"]
+    assert out["slugs"] == []
+    assert out["sessionize"] == []
+    assert out["non_sessionize"] == []
+    assert out["unverifiable"] == [{"id": "mismatched", "cohort": "new"}]
+
+
+@pytest.mark.parametrize(
+    "cfp_url",
+    [
+        "sessionize.com/edition-b",
+        "//sessionize.com/edition-a/",
+        "https://sessionize.com/",
+        "https://[sessionize.com/edition-a",
+        "https://other.example/edition-a/",
+        "https://sessionize.com.other.example/edition-a/",
+        "https://sessionize.com@other.example/edition-a/",
+        "https://sessionize.com:bad/edition-a/",
+        "ftp://sessionize.com/edition-a/",
+        "https://sessionize.com/edition-a\t/",
+        "",
+        None,
+        42,
+    ],
+)
+@pytest.mark.parametrize("slug_fields", [{"slug": "edition-a"}, {}])
+def test_new_candidate_with_invalid_supplied_url_is_unverifiable(
+    prepare_sessionize_batch, cfp_url, slug_fields
+):
+    out = prepare_sessionize_batch.prepare(
+        [
+            {
+                "id": "invalid-url",
+                "cohort": "new",
+                "source": "sessionize-speaker-api",
+                "cfp_url": cfp_url,
+                **slug_fields,
+            }
+        ]
+    )
+    assert out["slugs"] == []
+    assert out["sessionize"] == []
+    assert out["non_sessionize"] == []
+    assert out["unverifiable"] == [{"id": "invalid-url", "cohort": "new"}]
+
+
+def test_new_candidate_can_derive_slug_from_valid_url(prepare_sessionize_batch):
+    out = prepare_sessionize_batch.prepare(
+        [{"id": "url-only", "cohort": "new", "cfp_url": "https://SESSIONIZE.com/edition-a/?x=1"}]
+    )
+    assert out["slugs"] == ["edition-a"]
+    assert out["sessionize"] == [{"id": "url-only", "cohort": "new", "slug": "edition-a"}]
+
+
+def test_stored_sessionize_refresh_keeps_legacy_url_parsing(prepare_sessionize_batch):
+    out = prepare_sessionize_batch.prepare(
+        [
+            {
+                "id": "legacy",
+                "cohort": "stored",
+                "source": "sessionize-speaker-api",
+                "cfp_url": "https://other.example/edition-b/",
+                "slug": "edition-a",
+            }
+        ]
+    )
+    assert out["slugs"] == ["edition-b"]
+    assert out["sessionize"] == [{"id": "legacy", "cohort": "stored", "slug": "edition-b"}]
 
 
 def test_non_sessionize_host_routes_to_non_sessionize_branch(
