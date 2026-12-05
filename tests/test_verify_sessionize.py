@@ -23,6 +23,7 @@ import email.message
 import io
 import json
 import urllib.error
+from datetime import UTC, datetime
 
 import pytest
 
@@ -146,20 +147,31 @@ def test_live_response_verifies_and_records_evidence(verify_sessionize, monkeypa
 
 def test_conflicting_new_candidate_cannot_inherit_verified_edition(verify_sessionize, monkeypatch):
     module, run_dir = verify_sessionize
-    edition_a = {
-        **_RAW_OPEN_EVENT,
-        "name": "Synthetic Edition A",
-        "cfpLink": "https://sessionize.com/edition-a/",
-    }
-    edition_b = {
-        **_RAW_OPEN_EVENT,
-        "name": "Synthetic Edition B",
-        "cfpLink": "https://sessionize.com/edition-b/",
-        "cfpDates": {**_RAW_OPEN_EVENT["cfpDates"], "end": "2999-11-30"},
-    }
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2024, 10, 1, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", FrozenDateTime)
+    deadline_a = "2024-12-31"
+    deadline_b = "2024-11-30"
+
+    def edition(slug, deadline):
+        return {
+            "name": f"Synthetic {slug}",
+            "cfpLink": f"https://sessionize.com/{slug}/",
+            "cfpDates": {"endUtc": f"{deadline}T23:59:59Z", "end": deadline},
+        }
+
     captured: list = []
     _patch_fetch(
-        monkeypatch, by_slug={"edition-a": edition_a, "edition-b": edition_b}, capture=captured
+        monkeypatch,
+        by_slug={
+            "edition-a": edition("edition-a", deadline_a),
+            "edition-b": edition("edition-b", deadline_b),
+        },
+        capture=captured,
     )
     entries = [
         {**_entry("mismatched", "edition-b", cohort="new"), "slug": "edition-a"},
@@ -185,9 +197,9 @@ def test_conflicting_new_candidate_cannot_inherit_verified_edition(verify_sessio
         "action": "verify_failed",
     }
     assert decisions["slug-only"]["action"] == "verified"
-    assert decisions["slug-only"]["deadline"] == "2999-12-31"
+    assert decisions["slug-only"]["deadline"] == deadline_a
     assert decisions["stored"]["action"] == "verified"
-    assert decisions["stored"]["deadline"] == "2999-11-30"
+    assert decisions["stored"]["deadline"] == deadline_b
 
 
 def test_invalid_new_candidate_urls_fail_without_fetching(verify_sessionize, monkeypatch):
