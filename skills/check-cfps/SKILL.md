@@ -70,7 +70,7 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/check-cfps-fetch.py
 
 Parse JSON output: `cfps`, `warnings`, `sources`, `feed_failure`, `checked_at`. **Checkpoint:** `save fetch` (the script's stdout) before merging. Then merge Sessionize candidates from Step 2, dedup by slug. Tier-1 auto-approve is NOT guaranteed on name collisions; where you must choose between equivalent rows, keep the one with more complete metadata. Surface `warnings` at the top of output, and any source whose `sources` entry reports malformed records — the status values and the counts behind them are the script's contract (`scripts/check-cfps-fetch.py` docstring). Abort if script fails.
 
-## Step 4 — Web search for gaps
+## Step 4 — Web search for gaps and optional local leads
 
 **Scheduled:** use the candidate pool from Steps 2–3 without web gap search. Continue to the checkpoint below, including when a fetch warning suggests web fallback. If Step 3's `feed_failure` is `true`, report a technical failure and finish here — that flag is the branch point, not the warning text; a valid empty feed and a partially usable one are both `false`.
 
@@ -87,6 +87,19 @@ In interactive mode, send one brief source note for any unconfirmed leads before
 Apply this check only to new web results. Leave candidates from Steps 2–3 unchanged. Use the official CFP URL as `cfp_url` and keep the existing Step 5 source routing. Do not set `source` to the site that surfaced a lead. Step 6 still judges speaker relevance.
 
 **Checkpoint:** once the full candidate pool is assembled (Steps 2–4 merged and deduped), `save candidates` (the merged pool) before Step 5.
+
+**Optional local X leads (both modes):** after the checkpoint, run the existing receiver only if this invocation can read the published public snapshot:
+
+```bash
+snapshot=/workspace/group/state/social/x-conference-evidence.json
+if [ -f "$snapshot" ] && [ -r "$snapshot" ]; then
+  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py < "$snapshot"); then
+    printf '%s\n' "$leads"
+  fi
+fi
+```
+
+Keep `pointers` from successful JSON output in memory only for Step 9. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. A resumed run that skips Step 4 can proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
 
 **Interactive JS-rendered CFP pages:** use the fallback chain in `references/web-fetch-fallback.md` for Steps 4, 6, and 7. Do not use that chain in scheduled mode.
 
@@ -250,6 +263,8 @@ Format:
 ```
 
 If no open/approved CFPs: return nothing (wrap in `<internal>`).
+
+Optional X leads may add a separate advisory note to an already selected CFP only if Step 5 freshly verified its Sessionize deadline and the pointer matches an official submission URL already observed independently for that exact edition (ignore only a trailing slash). Do not treat a normalized verifier URL or a stored URL of unknown provenance as independent evidence. If independent URL evidence is missing or attribution is ambiguous, omit the note without making another lookup. The note does not change eligibility, order, deadline, `Submit` URL, or `bot_notes`. Never show unmatched pointers as CFPs.
 
 ## Step 10 — Output
 
