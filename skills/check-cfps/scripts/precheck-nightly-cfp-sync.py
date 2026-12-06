@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Precheck for `tessl__nightly-cfp-sync`.
+"""Precheck for the scheduled `check-cfps` pass.
 
 Filesystem cadence cap (every-third-day cadence; see CADENCE). Peeled off the
 `nightly-external-sync` bundle so the heavy check-cfps run (full-cohort

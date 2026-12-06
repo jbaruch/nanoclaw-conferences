@@ -100,7 +100,7 @@ The skill bundle includes deterministic scripts the agent invokes from the SKILL
 - `scripts/audit-sessionize-key-drift.py` — reports Sessionize slug drift in stored state
 - `scripts/state_lock.py` — shared advisory-flock module (not a CLI) that serialises every `cfp-state.json` mutator's read-modify-write
 
-The `nightly-cfp-sync` cadence wrapper carries its own scripts:
+The scheduled `check-cfps` pass uses its own scripts:
 
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass
