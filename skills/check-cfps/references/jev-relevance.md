@@ -24,7 +24,7 @@ The initial evaluation is recorded in `skills/check-cfps/references/jev-calibrat
 
 The command supplies a non-secret OneCLI placeholder through the environment;
 the gateway injects the vaulted key. Outside NanoClaw, supply the real key
-through the process environment. Do not put it in the NAS project `.env`.
+through the process environment. Do not put it in the host project `.env`.
 Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
 (docstring, `route` and named constants);
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
