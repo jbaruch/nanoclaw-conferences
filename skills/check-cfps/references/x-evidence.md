@@ -10,15 +10,14 @@ queue it in Socials. It is not a read-only conference feed.
 The earlier Admin proposal (`6cb0705f`) used hydrated posts and `discovery`
 metadata. The current Admin publisher uses a schema-1 rolling snapshot at
 `/workspace/group/state/social/x-conference-evidence.json` with only
-`schema_version` and `entries`. Step 4 also consumes this existing public
+`schema_version` and `entries`. The post-Step-5 receiver consumes this existing public
 snapshot when it is readable in the current workspace. The integration does
 not deliver the file or change its producer. The [Admin owner contract](https://github.com/jbaruch/nanoclaw-admin/blob/27ff39c0/skills/social/state-schema.md)
 allows this read-only consumer in its own group (Admin 0.6.368). The snapshot does not supply
 official CFP records. Do not assume the path exists, read private Socials
 state, or rerun discovery to obtain evidence.
 
-The helper below validates the public pointer snapshot on stdin. Step 4 in
-both modes invokes it only when the local file is available. Missing or
+The helper below validates the public pointer snapshot on stdin. Both modes invoke it after Step 5 only when the local file is available. Missing or
 unusable input is non-blocking for the CFP run.
 
 ```bash
@@ -49,6 +48,17 @@ The helper can exit 0 with an empty `pointers` list. Exit 0 does not confirm
 that discovery ran. The snapshot carries no occurrence-level coverage outcome.
 A missing, malformed, or unsupported snapshot is an input error.
 
+After Step 5, supply `--official-urls` (possibly empty) using only original
+official submission links from the freshly verified new and stored cohorts.
+The Step 5 driver exposes original API links from verified decisions in
+`official_submission_urls`. An independently observed original link for the
+same freshly verified edition can also qualify if the API omitted the link.
+A stored value, a synthesized verifier URL, or a freshness flag alone does
+not qualify. The helper then returns `uncorroborated`, the distinct edition URLs
+without an exact match, ignoring one trailing slash. The skill reports them
+as `uncorroborated_x_leads` in the internal run report, not as CFPs or
+dismissals. Without the flag the helper only validates the snapshot.
+
 ## Optional use in the CFP run
 
 Use only the published public snapshot visible to the invocation. Any claim
@@ -65,7 +75,8 @@ independent URL evidence is missing or ambiguous, omit the note without
 another lookup. The authoritative source supplies all candidate fields and
 any revised deadline.
 Keep Sessionize verification, relevance, URL deduplication, and the existing
-commit and freshness rules. Never map an X post directly to the candidate
+commit and freshness rules. A match adds no candidate or verification
+entry. Never map an X post directly to the candidate
 schema, use the X URL as `cfp_url`, or put pointers in the candidate
 checkpoint or CFP state. If attribution to that edition and the official
 deadline cannot be confirmed, retain evidence only. A talk mention requires a
