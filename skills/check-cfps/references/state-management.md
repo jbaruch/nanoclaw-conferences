@@ -29,7 +29,7 @@ Every state update below MUST also set `user_actioned: true`. Offering submissio
 
 1. Read the current CFP page, FAQ, or Sessionize event for its per-speaker proposal limit and tracks. Tell Baruch the verified limit, or say no limit is stated on the pages you could read. If the CFP could not be read, say so and stop before submission.
 2. Match the current-season talk catalog against this CFP's tracks. Offer each fitting proposal up to the cap in an `owner.answer.v1` card, with «Все подходящие» as the default for the offered set. Never reuse the last conference's set. If none fit, tell Baruch and stop.
-3. Submit only after Baruch selects. Add Leonid as co-speaker when submitting “The Case of the Missing Bottleneck”. Record confirmed submissions using the sent action above.
+3. Use the owner's configured personal public-activity submission account from the private profile for both sign-in and the form contact email. For Google Forms, verify that the signed-in account shown in the form header matches that account, even if the contact field is correct. In the `owner.answer.v1` card, explicitly list the sign-in account and form contact email as separate entries, even when they are identical. If either identity is wrong, missing, or cannot be verified, tell the owner and stop before submission. Use the private profile for the actual email addresses and company/title values. Keep company/title and work logistics routing unchanged. Submit only after Baruch selects. Add Leonid as co-speaker when submitting “The Case of the Missing Bottleneck”. Record confirmed submissions using the sent action above.
 
 ## Calibration
 
