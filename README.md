@@ -1,7 +1,5 @@
 # jbaruch/nanoclaw-conferences
 
-[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fjbaruch%2Fnanoclaw-conferences)](https://tessl.io/registry/jbaruch/nanoclaw-conferences)
-
 Conference CFP discovery for NanoClaw. Finds open calls-for-papers relevant to the user across Java/AI/developer conferences, ranks them by relevance, and maintains persistent per-CFP state (sent / dismissed / remind) across sessions so the same conference is never surfaced twice.
 
 Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` mechanism.
@@ -18,6 +16,14 @@ Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` 
 The format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
 
 ## Installation
+
+For an ACR-managed checkout, install the package after its ACR release is published:
+
+```sh
+acr install github:jbaruch/nanoclaw-conferences
+```
+
+NanoClaw deployments that still load Tessl overlays use the legacy installation below. Installing the ACR package does not switch a running NanoClaw overlay.
 
 ```
 tessl install jbaruch/nanoclaw-conferences

@@ -21,7 +21,7 @@ The helper below validates the public pointer snapshot on stdin. Both modes invo
 unusable input is non-blocking for the CFP run.
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py
+python3 "${CFP_SKILL_ROOT}/scripts/prepare-x-evidence.py"
 ```
 
 Pass the full `{"schema_version": 1, "entries": [...]}` snapshot on stdin,

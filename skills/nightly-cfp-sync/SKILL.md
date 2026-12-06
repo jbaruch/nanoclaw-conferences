@@ -18,6 +18,8 @@ Run this wrapper silently. It consumes the inner skill's CFP list internally and
 
 The fire-time precheck (`scripts/precheck-nightly-cfp-sync.py`) gates wake-ups by a filesystem cadence cap — the cap value and the wake/skip predicate are the script's contract (`CADENCE` constant). Design rationale in `references/cadence-rationale.md`.
 
+Resolve `NIGHTLY_CFP_SKILL_ROOT` to the directory containing this loaded `SKILL.md`. Replace the root placeholder in each command with that verified absolute directory, retaining the quotes. If the root or a co-shipped script is missing, report it and stop. Do not look in a different installed channel.
+
 ## Step 1 — Refresh CFP data
 
 Before anything else, capture the run-start instant once and hold it for Step 2's cursor gate:
@@ -31,12 +33,12 @@ Hold this value as the run-start. Step 2 passes it to the cursor gate as `--sinc
 Then mark what the owner already submitted, so the brief stops listing it:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/mark-submitted.py
+python3 "${NIGHTLY_CFP_SKILL_ROOT}/scripts/mark-submitted.py"
 ```
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
 
-`Skill(skill: "tessl__check-cfps", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
+Invoke the co-installed skill with `Skill(skill: "acr__jbaruch__nanoclaw-conferences__check-cfps", args: "scheduled")` on ACR or `Skill(skill: "tessl__check-cfps", args: "scheduled")` on Tessl. If that skill is not registered, report the missing dependency and stop. This refreshes and verifies CFPs and updates `cfp-state.json`.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
 
@@ -55,7 +57,7 @@ On *technical* failure (the fetch script's `feed_failure` flag, or a required to
 Reachable only if Step 1 completed without a technical failure. Run the stamp script silently — its JSON stdout is internal bookkeeping; do NOT echo it or narrate "cursor stamped" / "run complete" to chat.
 
 ```bash
-python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/stamp-cursor.py --since "<run-start captured in Step 1>"
+python3 "${NIGHTLY_CFP_SKILL_ROOT}/scripts/stamp-cursor.py" --since "<run-start captured in Step 1>"
 ```
 
 The stamp is **evidence-gated** (jbaruch/nanoclaw-conferences#49): it advances the cursor only when this run's verification is evidenced on the heartbeat, making the "don't rest the cadence on an unverified pass" guard deterministic rather than dependent on the agent honoring Step 1's verify-skipped branch. Required input: `--since` is the run-start captured in Step 1. The gate predicate is the script's (see `scripts/stamp-cursor.py` docstring). On a clean stamp it atomic-writes `/workspace/group/state/nightly-cfp-sync-cursor.json` with `{"schema_version": 1, "last_run": "<now UTC ISO Z>"}` (the precheck reads `last_run` to gate the cadence).
