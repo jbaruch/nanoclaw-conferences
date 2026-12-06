@@ -54,8 +54,23 @@ def owner(tmp_path, monkeypatch) -> Any:
         )
     )
     monkeypatch.setattr(module, "STATE", state)
-    monkeypatch.setattr(module, "INSTALLED_COMMIT", tmp_path / "absent.py")
     return module
+
+
+@pytest.mark.parametrize("prefix", ["", "tessl__", "acr__jbaruch__nanoclaw-conferences__"])
+def test_commit_script_uses_only_the_same_installed_channel(owner, tmp_path, prefix):
+    entry = tmp_path / f"{prefix}nightly-cfp-sync" / "scripts" / "mark-submitted.py"
+    target = tmp_path / f"{prefix}check-cfps" / "scripts" / "commit-state.py"
+    target.parent.mkdir(parents=True)
+    target.touch()
+    assert owner.commit_script(entry) == target
+    target.unlink()
+    other_prefix = "tessl__" if prefix != "tessl__" else ""
+    other = tmp_path / f"{other_prefix}check-cfps" / "scripts" / "commit-state.py"
+    other.parent.mkdir(parents=True)
+    other.touch()
+    with pytest.raises(RuntimeError, match="same channel"):
+        owner.commit_script(entry)
 
 
 class Gmail:
