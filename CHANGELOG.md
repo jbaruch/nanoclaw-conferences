@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.22 — 2026-12-06
+
+- Refer to the host project environment in the CFP guide (#137)
+
 ## 0.2.21 — 2026-12-05
 
 - feat(cfp): verify interactive Sessionize leads before intake (#136)
