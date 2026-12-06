@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.24 — 2026-12-06
+
+- Require the personal submission identity on CFP forms (#141)
+
 ## 0.2.23 — 2026-12-06
 
 - Report unconfirmed CFP leads from existing discovery (#138)
