@@ -1,4 +1,4 @@
-"""Tests for skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py."""
+"""Tests for skills/check-cfps/scripts/precheck-nightly-cfp-sync.py."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_REL = "skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py"
+SCRIPT_REL = "skills/check-cfps/scripts/precheck-nightly-cfp-sync.py"
 
 
 @pytest.fixture

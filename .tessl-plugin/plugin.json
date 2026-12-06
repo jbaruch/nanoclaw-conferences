@@ -4,7 +4,6 @@
   "description": "Discovers and verifies conference calls for papers, ranks their relevance, and tracks user decisions across NanoClaw sessions.",
   "private": false,
   "skills": [
-    "skills/check-cfps",
-    "skills/nightly-cfp-sync"
+    "skills/check-cfps"
   ]
 }

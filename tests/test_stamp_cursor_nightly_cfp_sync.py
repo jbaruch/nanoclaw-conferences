@@ -1,4 +1,4 @@
-"""Tests for skills/nightly-cfp-sync/scripts/stamp-cursor.py."""
+"""Tests for skills/check-cfps/scripts/stamp-cursor.py."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_REL = "skills/nightly-cfp-sync/scripts/stamp-cursor.py"
+SCRIPT_REL = "skills/check-cfps/scripts/stamp-cursor.py"
 
 # Frozen clock for the subprocess tests (coding-policy: testing-standards —
 # inject a fixed reference instant, never the wall clock). The gate is

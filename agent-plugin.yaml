@@ -9,5 +9,3 @@ artifacts:
   skills:
     - id: check-cfps
       path: skills/check-cfps
-    - id: nightly-cfp-sync
-      path: skills/nightly-cfp-sync
