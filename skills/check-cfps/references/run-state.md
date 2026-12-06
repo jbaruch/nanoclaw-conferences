@@ -18,7 +18,7 @@ cfp-run/
 
 ## Owner
 
-`tessl__check-cfps` (this skill). Written and cleared exclusively by `scripts/run-state.py`. The wrapper `nightly-cfp-sync` never touches it — it calls `check-cfps`, which manages its own run-state internally.
+`check-cfps` (this skill). Written and cleared exclusively by `scripts/run-state.py` for scheduled and direct invocations.
 
 ## Reader
 

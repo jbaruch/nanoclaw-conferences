@@ -164,7 +164,7 @@ def main() -> int:
     parser.add_argument(
         "--since",
         required=True,
-        help="Wrapper run-start instant (UTC ISO YYYY-MM-DDTHH:MM:SSZ, captured before Step 1). "
+        help="Scheduled pass start instant (UTC ISO YYYY-MM-DDTHH:MM:SSZ, captured before Step 1). "
         "The cursor advances only when _last_checked is at/after this instant.",
     )
     parser.add_argument(
