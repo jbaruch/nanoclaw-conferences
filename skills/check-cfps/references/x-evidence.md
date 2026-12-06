@@ -1,9 +1,9 @@
 # X conference evidence boundary (Conferences #92)
 
 Admin's mainline `social.py x-poll --scheduled` returns
-`{candidates, unavailable}` to its Socials caller. The candidates are pending
-X engagement items, including inbound DMs. The output has no public-only
-`conference_evidence` field or discovery occurrence. That output is not
+`{candidates, unavailable, discovery}` to its Socials caller. The candidates
+are pending X engagement items and can include inbound DMs. `discovery`
+reports status and includes the occurrence when available. Poll stdout is not
 a Socials-to-Conferences handoff. `x-read URL` reads a known pointer and can
 queue it in Socials. It is not a read-only conference feed.
 
@@ -79,8 +79,11 @@ commit and freshness rules. A match adds no candidate or verification
 entry. Never map an X post directly to the candidate
 schema, use the X URL as `cfp_url`, or put pointers in the candidate
 checkpoint or CFP state. If attribution to that edition and the official
-deadline cannot be confirmed, retain evidence only. A talk mention requires a
-separate brief input contract because the existing CFP state is not a talk feed.
+deadline cannot be confirmed, retain evidence only. Socials publishes talk
+mentions separately in `x-talk-mentions.json` using operator-owned,
+independently verified delivery bindings. The morning brief is the only
+consumer under the [Admin talk advisory contract](https://github.com/jbaruch/nanoclaw-admin/blob/cc24377e/skills/social/state-schema.md#same-group-x-talk-advisories).
+Conferences does not read that snapshot, and talk mentions never enter CFP state.
 
 Step 2's speaker API catalog already admits its eligible untracked records.
 Matching a post to one of those records adds no candidate. Step 5's
