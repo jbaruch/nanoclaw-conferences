@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stamp the success cursor for the scheduled `check-cfps` pass.
+"""Stamp the success cursor for `tessl__nightly-cfp-sync`.
 
 The cursor (`nightly-cfp-sync-cursor.json#last_run`) gates the cadence: the
 fire-time precheck rests the next wake-up on it. Advancing it means "this run
@@ -15,7 +15,7 @@ The stamp is now *gated on the verification heartbeat*. `stamp-last-checked.py`
 (check-cfps, Step 8, runs before this stamp) is the single writer of
 `cfp-state.json#_last_checked` and advances it to `now` only when this run's
 `verify-evidence.json` marker showed a live verification (or there was nothing
-to verify). So a `_last_checked` that advanced *during this scheduled pass* is the
+to verify). So a `_last_checked` that advanced *during this wrapper run* is the
 committed verdict that verification happened this run. This stamp reads that
 verdict rather than re-adjudicating the evidence marker itself: one predicate,
 one owner, and no cross-skill coupling to check-cfps' run-state internals.
@@ -27,7 +27,7 @@ last-seen snapshot (coding-policy: stateful-artifacts — prove freshness, don't
 assume it): a date-only "is it today" check would accept an earlier same-day
 heartbeat from a *direct* `check-cfps` invocation as evidence for a nightly run
 that actually skipped verification, reopening the #49 failure class. So the gate
-compares `_last_checked` against `--since`, the instant the scheduled pass began
+compares `_last_checked` against `--since`, the instant the wrapper run began
 (captured before Step 1). Only a `_last_checked` at/after the run start was
 stamped by this run's own verification.
 
@@ -102,7 +102,7 @@ def heartbeat_is_fresh(state_path: Path, since: datetime) -> tuple[bool, str]:
 
     Returns `(fresh, reason)`. `fresh` is True only when `cfp-state.json`'s
     top-level `_last_checked` parses as a UTC instant at or after `since` (the
-    instant the scheduled pass began). `stamp-last-checked.py` advances
+    instant the wrapper run began). `stamp-last-checked.py` advances
     `_last_checked` only on an evidenced verification, so a value at/after the
     run start is the committed verdict that verification ran *this run* — an
     earlier same-day heartbeat from a direct check-cfps invocation is correctly
@@ -164,7 +164,7 @@ def main() -> int:
     parser.add_argument(
         "--since",
         required=True,
-        help="Scheduled pass start instant (UTC ISO YYYY-MM-DDTHH:MM:SSZ, captured before Step 1). "
+        help="Wrapper run-start instant (UTC ISO YYYY-MM-DDTHH:MM:SSZ, captured before Step 1). "
         "The cursor advances only when _last_checked is at/after this instant.",
     )
     parser.add_argument(

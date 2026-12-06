@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CURSOR_SCRIPT = REPO_ROOT / "skills/check-cfps/scripts/stamp-cursor.py"
+CURSOR_SCRIPT = REPO_ROOT / "skills/nightly-cfp-sync/scripts/stamp-cursor.py"
 
 # Fixed instants for the first-run chain (coding-policy: testing-standards —
 # injected reference, never the wall clock). The wrapper run starts at

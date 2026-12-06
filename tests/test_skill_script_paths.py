@@ -168,15 +168,3 @@ def test_the_command_scan_reads_fences_and_interpreter_spans_only():
         "python3 skills/check-cfps/scripts/run-state.py",
         'python3 "$HOME/x/scripts/geo-gate.py"',
     ]
-
-
-def test_check_cfps_is_the_only_cadence_owner():
-    declarations = {}
-    for path in (REPO_ROOT / "skills").glob("*/SKILL.md"):
-        frontmatter = path.read_text().split("---", 2)[1]
-        if re.search(r"(?m)^cadence:", frontmatter):
-            declarations[path.parent.name] = frontmatter
-    assert set(declarations) == {"check-cfps"}
-    assert 'cadence: "30 6 * * * (TZ=local)"' in declarations["check-cfps"]
-    assert 'agentModel: "claude-sonnet-5-5"' in declarations["check-cfps"]
-    assert 'script: "scripts/precheck-nightly-cfp-sync.py"' in declarations["check-cfps"]

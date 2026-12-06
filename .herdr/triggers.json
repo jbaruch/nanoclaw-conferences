@@ -7,7 +7,8 @@
   "trust_boundary_paths": [
     ".github/workflows/*",
     ".github/fleet-review-enabled",
-    "skills/check-cfps/*"
+    "skills/check-cfps/*",
+    "skills/nightly-cfp-sync/*"
   ],
   "cli_spec_paths": [
     "skills/*/scripts/*.py"

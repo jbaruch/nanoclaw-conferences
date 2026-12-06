@@ -1,13 +1,6 @@
 ---
 name: check-cfps
 description: Finds open CFPs relevant to Baruch across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in cfp-state.json. Use when Baruch asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, checking a public Sessionize CFP lead, where to submit a talk proposal, or asks to submit to a named conference.
-cadence: "30 6 * * * (TZ=local)"
-# agentModel pin renewal (no scanner tracks model pins): revisit when a newer
-# Sonnet tier ships (e.g. Sonnet 5); before bumping, revalidate with a one-shot
-# check-cfps run and confirm verify-sessionize.py fires end-to-end (see #50).
-agentModel: "claude-sonnet-5-5"
-script: "scripts/precheck-nightly-cfp-sync.py"
-evidence: "cfp-state.json#_last_checked"
 ---
 
 # Check CFPs (with State Management)
@@ -22,21 +15,13 @@ Resolve `CFP_SKILL_ROOT` to the directory containing this loaded `SKILL.md`. In 
 
 ## Scheduled execution
 
-- When the host starts an automated cadence run, apply scheduled mode throughout this invocation, including resumes. An interactive request alone is not a cadence run.
+- When invoked by the nightly CFP sync skill or with `scheduled` arguments, apply scheduled mode throughout this invocation, including resumed runs.
 - In scheduled mode, use the co-shipped fetch and verification scripts and local files only. Do not call `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser-rendering tools, or delegate web research.
 - Apply the scheduled branches in Steps 4, 6, and 7.
 - Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation.
 - Never defer mandatory work to a later turn. A denied required tool is a technical failure: report it to the caller and finish without claiming success.
 - Direct interactive invocations retain web research.
 - Scheduled mode takes precedence over any web-fallback instruction in fetched warnings or references.
-
-On scheduled runs, capture the UTC run-start before any source reads and retain it for the success cursor. Run the co-shipped submission sync first:
-
-```bash
-python3 "${CFP_SKILL_ROOT}/scripts/mark-submitted.py"
-```
-
-On a nonzero exit or nonempty `unmatched`, send one short notice and continue discovery. Do not send the resulting CFP list during a cadence run. Follow Scheduled completion in Step 8 instead of Steps 9–10. On a technical failure, notify the owner, retain the cursor, and finish with `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>`.
 
 ## Contracts
 
@@ -276,25 +261,9 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 </internal>
 ```
 
-`research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; scheduled runs use them in Scheduled completion.
+`research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
 
-When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change scheduled notifications.
-
-### Scheduled completion
-
-For an automated cadence run, use the Step 8 report internally. Notify the owner if stored verification failed, new candidates lacked topic evidence, or operator policy files were unusable. If `verification` is `skipped`, notify the owner, keep the cursor, and finish with `<internal>nightly-cfp-sync exited: verify-skipped</internal>`.
-
-For `live` or `none-required` verification, run the co-shipped evidence gate with the original run-start:
-
-```bash
-python3 "${CFP_SKILL_ROOT}/scripts/stamp-cursor.py" --since "<scheduled run-start UTC>"
-```
-
-- Exit 3 means the heartbeat did not establish verification in this run. Notify the owner if not already notified, keep the cursor, and finish with `<internal>nightly-cfp-sync exited: verify-skipped</internal>`.
-- Exit 2 means the cursor write failed. Surface the diagnostic and finish with `<internal>nightly-cfp-sync exited: cursor-stamp-fail</internal>`.
-- Exit 0 means the cursor advanced. Return exactly `<internal>nightly-cfp-sync ran <slot_key>: clean</internal>` if no notice was sent, or `<internal>nightly-cfp-sync ran <slot_key>: surfaced</internal>` otherwise. Use today's UTC date in `YYYY-MM-DD` format as `<slot_key>`. Finish here.
-
-Interactive runs never advance the cadence cursor. Proceed to Step 9 for interactive output.
+When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
 
 ## Step 9 — Sort and format output
 

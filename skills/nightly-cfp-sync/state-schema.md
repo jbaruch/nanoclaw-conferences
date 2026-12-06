@@ -8,9 +8,9 @@ Per `coding-policy: stateful-artifacts`: every stateful artifact ships a schema 
 
 ## Owner
 
-`check-cfps` (this skill). The cursor is written exclusively by `scripts/stamp-cursor.py`. No other skill writes it.
+`tessl__nightly-cfp-sync` (this skill). The cursor is written exclusively by `scripts/stamp-cursor.py`. No other skill writes it.
 
-This cursor gates the scheduled `check-cfps` wake. It is separate from the same skill's `cfp-state.json`. The cursor writer reads that file's verification heartbeat but never writes it.
+This cursor gates only the wrapper's wake cadence. It is distinct from `cfp-state.json`, which the inner `check-cfps` skill owns and stamps with its own `schema_version`; this wrapper never writes `cfp-state.json`.
 
 ## Reader
 
@@ -28,13 +28,13 @@ This cursor gates the scheduled `check-cfps` wake. It is separate from the same 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `schema_version` | integer | yes | Currently `1`. Bump on shape change; only the owner script migrates. |
-| `last_run` | string | yes | UTC ISO-8601 with trailing `Z`. The wall-clock instant the most recent scheduled pass stamped success after its verification heartbeat advanced. |
+| `last_run` | string | yes | UTC ISO-8601 with trailing `Z`. The wall-clock instant the most recent successful run reached Step 2 (stamp) after check-cfps completed without a technical failure. |
 
 ## Lifecycle
 
 - **First run / fresh install** — cursor is absent. The precheck returns `wake_agent: true` with `reason: "no_cursor"`. The first successful run creates the file.
 - **Steady state** — precheck reads the cursor; gates `wake_agent: false` while `last_run` is within the precheck's cadence window, otherwise `wake_agent: true`. The window length and the comparison are the script's contract (`CADENCE` constant in `scripts/precheck-nightly-cfp-sync.py`).
-- **Run failure** — Discovery hits a technical failure: its fetch script reports `feed_failure == true`, or a required tool denied. The flag's predicate is the script's contract (`skills/check-cfps/scripts/check-cfps-fetch.py` docstring). The scheduled completion step does not stamp success. The cursor stays at its prior value, so the next eligible cycle's precheck either keeps gating (if still inside the cadence window) or wakes the agent for a retry (if the window has elapsed).
+- **Run failure** — Step 1 (check-cfps) hits a technical failure: its fetch script reporting `feed_failure == true`, or a required tool denied. The flag's predicate is the script's contract (`skills/check-cfps/scripts/check-cfps-fetch.py` docstring). Step 2 is skipped intentionally. The cursor stays at its prior value, so the next eligible cycle's precheck either keeps gating (if still inside the cadence window) or wakes the agent for a retry (if the window has elapsed).
 - **Cursor corruption** — any read error (missing keys, malformed JSON, naive datetime, schema mismatch) flips the precheck to fail-open (`wake_agent: true`). The next successful run stamps a fresh cursor that self-heals the corruption.
 
 ## Migration policy

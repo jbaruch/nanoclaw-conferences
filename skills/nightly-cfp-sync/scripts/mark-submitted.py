@@ -162,8 +162,25 @@ def plan(mails: list[dict], records: dict, today: str) -> tuple[dict, list[dict]
     return updates, archive, sorted(set(unmatched))
 
 
+def commit_script(entrypoint: Path) -> Path:
+    skill = entrypoint.absolute().parents[1]
+    acr_prefix = "acr__jbaruch__nanoclaw-conferences__"
+    siblings = {
+        "nightly-cfp-sync": "check-cfps",
+        "tessl__nightly-cfp-sync": "tessl__check-cfps",
+        f"{acr_prefix}nightly-cfp-sync": f"{acr_prefix}check-cfps",
+    }
+    sibling = siblings.get(skill.name)
+    if sibling is None:
+        raise RuntimeError("Unsupported nightly-cfp-sync installation")
+    target = skill.parent / sibling / "scripts" / "commit-state.py"
+    if not target.is_file():
+        raise RuntimeError("Install check-cfps alongside nightly-cfp-sync in the same channel")
+    return target
+
+
 def commit(updates: dict) -> None:
-    script = Path(__file__).with_name("commit-state.py")
+    script = commit_script(Path(__file__))
     done = subprocess.run(
         [sys.executable, str(script), "--state", str(STATE), "--submission-confirmed"],
         input=json.dumps(updates),

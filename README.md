@@ -23,7 +23,7 @@ For an ACR-managed checkout, install the package after its ACR release is publis
 acr install github:jbaruch/nanoclaw-conferences
 ```
 
-Use the Tessl fallback below only while your deployment cannot consume ACR overlays. Migrate the deployment to ACR when it supports those overlays. Installing an ACR package alone does not switch a running overlay.
+NanoClaw deployments that still load Tessl overlays use the legacy installation below. Installing the ACR package does not switch a running NanoClaw overlay.
 
 ```
 tessl install jbaruch/nanoclaw-conferences
@@ -75,7 +75,9 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Skill | Description |
 |-------|-------------|
+| [conference-followups](skills/conference-followups/SKILL.md) | From Baruch's list of people met at a conference, find real addresses, draft one email each in his voice and post each as a one-tap «Отправить» card; calendar holds only for agreed meetings. |
 | [check-cfps](skills/check-cfps/SKILL.md) | Finds open CFPs relevant to the user across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in `cfp-state.json`. Use when the user asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, or where to submit a talk proposal. |
+| [nightly-cfp-sync](skills/nightly-cfp-sync/SKILL.md) | Cadence wrapper (cron `30 6`, precheck-gated by a filesystem cadence cursor) that runs `check-cfps` on a schedule, consumes the CFP list internally, and surfaces verification failures or missing-topic-evidence notices. Emits the observable-silence cursor marker the silent-success watchdog reads. |
 
 ## Skill scripts
 
@@ -100,7 +102,7 @@ The skill bundle includes deterministic scripts the agent invokes from the SKILL
 - `scripts/audit-sessionize-key-drift.py` — reports Sessionize slug drift in stored state
 - `scripts/state_lock.py` — shared advisory-flock module (not a CLI) that serialises every `cfp-state.json` mutator's read-modify-write
 
-The scheduled `check-cfps` pass uses its own scripts:
+The `nightly-cfp-sync` cadence wrapper carries its own scripts:
 
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass
