@@ -49,6 +49,13 @@ The helper can exit 0 with an empty `pointers` list. Exit 0 does not confirm
 that discovery ran. The snapshot carries no occurrence-level coverage outcome.
 A missing, malformed, or unsupported snapshot is an input error.
 
+Step 4 supplies `--official-urls` (possibly empty), using only submission URLs
+already observed independently for open CFPs with current deadlines in that
+run. The helper then returns `uncorroborated`, the distinct edition URLs
+without an exact match, ignoring one trailing slash. The skill reports them
+as `uncorroborated_x_leads` in the internal run report, not as CFPs or
+dismissals. Without the flag the helper only validates the snapshot.
+
 ## Optional use in the CFP run
 
 Use only the published public snapshot visible to the invocation. Any claim
@@ -65,7 +72,8 @@ independent URL evidence is missing or ambiguous, omit the note without
 another lookup. The authoritative source supplies all candidate fields and
 any revised deadline.
 Keep Sessionize verification, relevance, URL deduplication, and the existing
-commit and freshness rules. Never map an X post directly to the candidate
+commit and freshness rules. A match adds no candidate or verification
+entry. Never map an X post directly to the candidate
 schema, use the X URL as `cfp_url`, or put pointers in the candidate
 checkpoint or CFP state. If attribution to that edition and the official
 deadline cannot be confirmed, retain evidence only. A talk mention requires a

@@ -2,7 +2,8 @@
 """Filter a supplied Socials schema-1 snapshot into advisory X pointers.
 
 Reads JSON from stdin and writes a report to stdout. An invalid snapshot
-exits 1. No network or state access, CFP matching, or candidate generation.
+exits 1. Optionally report editions without an exact match in the caller's
+independent official evidence. No network or state access or candidate generation.
 """
 
 import argparse
@@ -90,6 +91,9 @@ def main() -> int:
         "--now",
         help="Use a fixed UTC instant (YYYY-MM-DDTHH:MM:SSZ) instead of the current UTC time.",
     )
+    parser.add_argument(
+        "--official-urls", nargs="*", help="Independently confirmed open CFP URLs from this run."
+    )
     args = parser.parse_args()
     if args.now is None:
         now = datetime.now(UTC)
@@ -108,6 +112,12 @@ def main() -> int:
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
+
+    if args.official_urls is not None:
+        official = {url.rstrip("/") for url in args.official_urls if EVENT_URL.fullmatch(url)}
+        report["uncorroborated"] = sorted(
+            {pointer["event_url"] for pointer in report["pointers"]} - official
+        )
 
     print(json.dumps(report))
     return 0

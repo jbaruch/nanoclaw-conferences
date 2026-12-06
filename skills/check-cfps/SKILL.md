@@ -100,18 +100,19 @@ In interactive mode, send one brief source note for any unconfirmed leads or cal
 
 **Checkpoint:** once the full candidate pool is assembled (Steps 2–4 merged and deduped), `save candidates` (the merged pool) before Step 5.
 
-**Optional local X leads (both modes):** after the checkpoint, run the existing receiver only if this invocation can read the published public snapshot:
+**Optional local X leads (both modes):** after the checkpoint, run the existing receiver only if this invocation can read the published public snapshot. In the same Bash invocation, set the array `official_cfp_urls` (empty if none) from official submission URLs already observed independently for open calls with current deadlines in Steps 2–4. A URL from the X snapshot, an unproven stored URL, or a synthesized verifier URL is not evidence. Do not look up missing evidence.
 
 ```bash
 snapshot=/workspace/group/state/social/x-conference-evidence.json
 if [ -f "$snapshot" ] && [ -r "$snapshot" ]; then
-  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py < "$snapshot"); then
+  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py \
+      --official-urls "${official_cfp_urls[@]}" < "$snapshot"); then
     printf '%s\n' "$leads"
   fi
 fi
 ```
 
-Keep `pointers` from successful JSON output in memory only for Step 9. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. A resumed run that skips Step 4 can proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
+Keep `pointers` from successful JSON output in memory only for Step 9, and use any non-empty `uncorroborated` list only in the Step 8 run report. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. A resumed run that skips Step 4 can proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
 
 **Interactive JS-rendered CFP pages:** use the fallback chain in `references/web-fetch-fallback.md` for Steps 4, 6, and 7. Do not use that chain in scheduled mode.
 
@@ -248,6 +249,8 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 ```
 
 `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
+
+When Step 4 returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
 
 ## Step 9 — Sort and format output
 
