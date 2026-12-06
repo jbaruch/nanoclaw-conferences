@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.25 — 2026-12-06
+
+- docs(cfp): use the existing Socials snapshot (#142)
+
 ## 0.2.24 — 2026-12-06
 
 - Require the personal submission identity on CFP forms (#141)
