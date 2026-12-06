@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.24 — 2026-12-06
+
+- Publish the existing conference skills to ACR alongside Tessl.
+
 ## 0.2.23 — 2026-12-06
 
 - Report unconfirmed CFP leads from existing discovery (#138)

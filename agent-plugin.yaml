@@ -1,0 +1,17 @@
+schemaVersion: 1
+name: jbaruch/nanoclaw-conferences
+version: 0.2.24
+description: Finds open conference CFPs relevant to the user across Java/AI/developer
+  conferences, with persistent sent/dismissed/remind state and source-aware Sessionize
+  verification. NanoClaw per-chat overlay, loaded via containerConfig.additionalTiles.
+source:
+  repository: https://github.com/jbaruch/nanoclaw-conferences
+  tesslIdentity: jbaruch/nanoclaw-conferences
+artifacts:
+  skills:
+    - id: check-cfps
+      path: skills/check-cfps
+    - id: conference-followups
+      path: skills/conference-followups
+    - id: nightly-cfp-sync
+      path: skills/nightly-cfp-sync
