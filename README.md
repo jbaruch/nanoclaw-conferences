@@ -15,9 +15,17 @@ Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` 
 5. **Travel-conflict detection** — cross-checks CFP conference dates against the trip schedule and flags overlaps
 6. **Priority-interest tagging** — deterministic prefilter plus AI arbitration against an owner-defined priority list
 
-The format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
+The Tessl overlay's format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
 
 ## Installation
+
+The first ACR release provides interactive `check-cfps` only. After it is published, install it in an ACR-managed checkout with:
+
+```sh
+acr install github:jbaruch/nanoclaw-conferences
+```
+
+Keep the Tessl overlay for authenticated proposal submission, `conference-followups`, and the scheduled `nightly-cfp-sync`. Installing the ACR package does not switch a running NanoClaw overlay.
 
 ```
 tessl install jbaruch/nanoclaw-conferences
@@ -64,6 +72,7 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Rule | Description |
 |---|---|
+| [Conference Proposal Submission](rules/conference-proposal-submission.md) | Tessl only. Verifies the CFP and submission identity, then waits for the owner to select proposals before sending them. |
 
 ## Skills
 
@@ -108,6 +117,12 @@ is this repository's only dependency scanner. Its native
 [pip requirements](https://docs.renovatebot.com/modules/manager/pip_requirements/)
 and [GitHub Actions](https://docs.renovatebot.com/modules/manager/github-actions/)
 managers cover `requirements-dev.txt` and `.github/workflows/`.
+
+Ordinary merges use the Tessl publisher's registry-aware autobump and changelog
+stamping. For an ACR release, dispatch [Review & Publish Plugin](.github/workflows/publish.yml)
+on `main` with `publish_acr` enabled. The ACR publisher uses the selected commit's
+`agent-plugin.yaml` version. Choose a version not already tagged at another commit.
+To retry a partial ACR release, rerun the same dispatch.
 
 The SHA-pinned reusable workflow in [publish.yml](.github/workflows/publish.yml)
 keeps an inline `# main` comment so Renovate can renew its digest against that

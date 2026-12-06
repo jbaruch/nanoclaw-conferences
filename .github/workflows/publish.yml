@@ -1,29 +1,66 @@
 name: Review & Publish Plugin
 
-# Thin caller for the canonical fleet publish pipeline
-# (jbaruch/coding-policy#206). All steps live in the reusable workflow;
-# this file carries only the triggers and this repo's inputs. The display
-# name is unchanged so tooling that watches this run by name keeps working.
-
+# Both channels use the canonical Coding Policy publishers.
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_acr:
+        description: Publish the selected main commit to ACR instead of Tessl
+        type: boolean
+        default: false
 
-# The reusable workflow's own permissions are capped by what the caller
-# grants — declare the publish pipeline's needs explicitly.
-permissions:
-  id-token: write
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish_acr
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
     uses: jbaruch/coding-policy/.github/workflows/publish-plugin.yml@c70c412b1065dda4bdd4b691857df7098a055f7a # main
-    # Forward only the token the reusable workflow declares (not `inherit`).
     secrets:
       TESSL_TOKEN: ${{ secrets.TESSL_TOKEN }}
     with:
       stamp-changelog: true
       skill-review-credit-outage: skip
+
+  acr:
+    # An ordinary merge must not try to re-tag an existing ACR version.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_acr
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exact main ref
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo '::error::ACR publication requires refs/heads/main. Select main and dispatch again.' >&2
+            exit 2
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jbaruch/agentic-context-registry
+          # On each Coding Policy publisher update, review and match its ACR source pin.
+          ref: 7ddd0254d2cb9a1e1a3c0558a7409f677e9d7ef4
+          path: .test-dependencies/acr
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .test-dependencies/acr/go.mod
+          cache-dependency-path: .test-dependencies/acr/go.sum
+      - name: Build pinned ACR publisher
+        working-directory: .test-dependencies/acr
+        run: go build -o "$RUNNER_TEMP/acr" ./cmd/acr
+      - uses: jbaruch/coding-policy/.github/actions/publish-acr@edb984e4b62e4b86d1022969d799320d2c8f6bea # main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          bin-directory: ${{ runner.temp }}
+          source-commit: ${{ github.sha }}
