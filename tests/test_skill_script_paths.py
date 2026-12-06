@@ -25,7 +25,6 @@ FENCE = re.compile(r"^\s*```")
 INLINE = re.compile(r"`([^`\n]+)`")
 
 
-
 def _authored_scope() -> list[Path]:
     files: list[Path] = []
     manifest = json.loads((REPO_ROOT / ".tessl-plugin" / "plugin.json").read_text())

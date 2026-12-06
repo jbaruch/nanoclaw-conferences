@@ -164,11 +164,11 @@ def plan(mails: list[dict], records: dict, today: str) -> tuple[dict, list[dict]
 
 def commit_script(entrypoint: Path) -> Path:
     skill = entrypoint.absolute().parents[1]
+    acr_prefix = "acr__jbaruch__nanoclaw-conferences__"
     siblings = {
         "nightly-cfp-sync": "check-cfps",
         "tessl__nightly-cfp-sync": "tessl__check-cfps",
-        "acr__jbaruch__nanoclaw-conferences__nightly-cfp-sync":
-            "acr__jbaruch__nanoclaw-conferences__check-cfps",
+        f"{acr_prefix}nightly-cfp-sync": f"{acr_prefix}check-cfps",
     }
     sibling = siblings.get(skill.name)
     if sibling is None:
