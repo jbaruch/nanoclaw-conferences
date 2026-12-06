@@ -293,6 +293,9 @@ def drive(prep: dict, base: str, api_key: str, run_dir: Path) -> dict:
         for decision in applied["decisions"]
         if decision["action"] == "verified" and decision["event"].get("official_submission_url")
     )
+    for result in results:
+        result.pop("official_submission_url", None)
+
     return {
         "prep": prep,
         "results": results,

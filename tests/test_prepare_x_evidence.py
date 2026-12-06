@@ -201,6 +201,11 @@ def test_post_verify_disposition_uses_fresh_original_link_for_tracked_slug(
     monkeypatch.setattr(module, "fetch_events", lambda *_: [fetched])
     verified = module.drive(prep, "unused", "unused", run_dir)
     assert [decision["action"] for decision in verified["decisions"]] == [verdict]
+    assert all("official_submission_url" not in result for result in verified["results"])
+    assert all(
+        "official_submission_url" not in decision.get("event", {})
+        for decision in verified["decisions"]
+    )
     assert verified["official_submission_urls"] == (
         [] if expected_uncorroborated else [official_url]
     )
