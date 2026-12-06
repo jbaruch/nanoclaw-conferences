@@ -10,9 +10,9 @@ description: >
 
 # Conference Follow-ups
 
-For an external skill, use the exact registered name of the named provider in the current installation. If a required skill or reference is missing, report it instead of substituting another provider.
-
 Process steps in order. Do not skip ahead. Main only. Nothing is sent without Baruch's tap.
+
+For an external skill, use the exact registered name of the named provider in the current installation. If a required skill or reference is missing, report it instead of substituting another provider.
 
 ## Step 1 — Ground the list
 
@@ -21,7 +21,7 @@ From Baruch's message or voice transcript, take the conference (name and the dat
 ## Step 2 — Find each address
 
 - An address he gave comes first.
-- Otherwise look for earlier mail with that person through the registered `ask-my-data` skill from `jbaruch/nanoclaw-admin`, or read the conference's Sessionize speaker profile.
+- Otherwise look for earlier mail with that person through `Skill(skill: "acr__jbaruch__nanoclaw-admin__ask-my-data")` on ACR or `Skill(skill: "tessl__ask-my-data")` on Tessl, or read the conference's Sessionize speaker profile.
 - Never build an address from a name, an employer's domain or someone else's profile.
 - Ask him about an ambiguous match.
 
@@ -29,7 +29,7 @@ People without an address stay unsent; list them at the end. With nobody left to
 
 ## Step 3 — Draft and post one card per person
 
-Draft one short plain-text email per person: the conference, what you talked about, and the follow-up they agreed to, nothing more. Run it through the registered `blog-writer` skill from `jbaruch/blog-writer` to make it sound like Baruch, keeping its language and facts.
+Draft one short plain-text email per person: the conference, what you talked about, and the follow-up they agreed to, nothing more. Run it through `Skill(skill: "acr__jbaruch__blog-writer__blog-writer")` on ACR or `Skill(skill: "tessl__blog-writer")` on Tessl to make it sound like Baruch, keeping its language and facts.
 
 Post each with `mcp__nanoclaw__send_message`. The text is exactly the host's template, with one button:
 

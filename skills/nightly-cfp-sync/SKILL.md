@@ -38,7 +38,7 @@ python3 "${NIGHTLY_CFP_SKILL_ROOT}/scripts/mark-submitted.py"
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
 
-Invoke the co-installed check-cfps skill with `args: "scheduled"`. Use `acr__jbaruch__nanoclaw-conferences__check-cfps` for ACR, or `tessl__check-cfps` for Tessl. If that skill is not registered, report the missing dependency and stop. This refreshes and verifies CFPs and updates `cfp-state.json`.
+Invoke the co-installed skill with `Skill(skill: "acr__jbaruch__nanoclaw-conferences__check-cfps", args: "scheduled")` on ACR or `Skill(skill: "tessl__check-cfps", args: "scheduled")` on Tessl. If that skill is not registered, report the missing dependency and stop. This refreshes and verifies CFPs and updates `cfp-state.json`.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
 
