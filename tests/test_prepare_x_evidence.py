@@ -53,7 +53,7 @@ def run(raw, tmp_path):
 
 def run_post_verify(local, official_urls=()):
     step_5 = SKILL.read_text(encoding="utf-8").split("## Step 5", 1)[1].split("## Step 6", 1)[0]
-    disposition = step_5.split("## After Step 5", 1)[1]
+    disposition = step_5.split("### Optional local X lead disposition", 1)[1]
     command = next(
         block.split("```", 1)[0]
         for block in disposition.split("```bash\n")[1:]
@@ -167,12 +167,19 @@ def test_post_verify_disposition_uses_fresh_original_link_for_tracked_slug(
     tmp_path, monkeypatch, verify_sessionize, verdict, link_present, expected_uncorroborated
 ):
     module, run_dir = verify_sessionize
+
+    class FixedDatetime(module.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2021, 6, 1, tzinfo=tz)
+
+    monkeypatch.setattr(module, "datetime", FixedDatetime)
     fresh = pointer()
     official_url = fresh["event_url"] + "/"
     slug = "jvm-workshop-2027"
     event = {
         "name": "JVM Workshop",
-        "cfpDates": {"endUtc": "2999-12-31T23:59:59Z", "end": "2999-12-31"},
+        "cfpDates": {"endUtc": "2021-12-31T23:59:59Z", "end": "2021-12-31"},
     }
     if link_present:
         event["cfpLink"] = official_url

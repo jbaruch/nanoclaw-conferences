@@ -148,7 +148,7 @@ No live API call — the source feed is the authority. Mark `_verified_this_run:
 
 Step 5 covers the full cohort each run. See `references/contracts.md` "Budget-low is not a defer reason."
 
-## After Step 5 — Optional local X lead disposition (both modes)
+### Optional local X lead disposition (both modes)
 
 After applying Step 5 to both cohorts, run the existing receiver only if this invocation can read the published public snapshot. In the same Bash invocation, populate `official_cfp_urls` (empty if none) with the exact original official submission links for editions independently verified open with current deadlines in this invocation:
 
@@ -168,6 +168,8 @@ fi
 ```
 
 Keep `pointers` from successful JSON output in memory only for Step 9, and use any non-empty `uncorroborated` list only in the Step 8 run report. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. If resuming without fresh Step 5 results in this invocation, proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
+
+Continue to Step 6 whether or not X leads are available.
 
 ## Step 6 — Source routing, blocklist, and AI relevance analysis
 
