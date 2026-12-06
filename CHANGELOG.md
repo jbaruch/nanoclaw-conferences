@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.26 — 2026-12-06
+
+- docs(conferences): separate follow-up and hold approvals (#143)
+
 ## 0.2.25 — 2026-12-06
 
 - docs(cfp): use the existing Socials snapshot (#142)
