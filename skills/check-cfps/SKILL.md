@@ -100,20 +100,6 @@ In interactive mode, send one brief source note for any unconfirmed leads or cal
 
 **Checkpoint:** once the full candidate pool is assembled (Steps 2–4 merged and deduped), `save candidates` (the merged pool) before Step 5.
 
-**Optional local X leads (both modes):** after the checkpoint, run the existing receiver only if this invocation can read the published public snapshot. In the same Bash invocation, set the array `official_cfp_urls` (empty if none) from official submission URLs already observed independently for open calls with current deadlines in Steps 2–4. A URL from the X snapshot, an unproven stored URL, or a synthesized verifier URL is not evidence. Do not look up missing evidence.
-
-```bash
-snapshot=/workspace/group/state/social/x-conference-evidence.json
-if [ -f "$snapshot" ] && [ -r "$snapshot" ]; then
-  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py \
-      --official-urls "${official_cfp_urls[@]}" < "$snapshot"); then
-    printf '%s\n' "$leads"
-  fi
-fi
-```
-
-Keep `pointers` from successful JSON output in memory only for Step 9, and use any non-empty `uncorroborated` list only in the Step 8 run report. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. A resumed run that skips Step 4 can proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
-
 **Interactive JS-rendered CFP pages:** use the fallback chain in `references/web-fetch-fallback.md` for Steps 4, 6, and 7. Do not use that chain in scheduled mode.
 
 ## Step 5 — Source-aware verification
@@ -161,6 +147,27 @@ It verifies the Sessionize cohort against the live API (host-injected `SESSIONIZ
 No live API call — the source feed is the authority. Mark `_verified_this_run: true` on every entry in this branch (new candidates AND stored `open`/`approved`) so Step 8 advances `last_verified` to today. Stored entries additionally: set `stale: false`, strip any single leading `⚠️ STALE DATA — Sessionize verification failed on ` prefix from `bot_notes` (idempotent), and delete `_verify_failed` if previously set.
 
 Step 5 covers the full cohort each run. See `references/contracts.md` "Budget-low is not a defer reason."
+
+## After Step 5 — Optional local X lead disposition (both modes)
+
+After applying Step 5 to both cohorts, run the existing receiver only if this invocation can read the published public snapshot. In the same Bash invocation, populate `official_cfp_urls` (empty if none) with the exact original official submission links for editions independently verified open with current deadlines in this invocation:
+
+- Start with the fresh Step 5 driver's `official_submission_urls`, which contains only original Sessionize API `cfpLink` values from verified new and stored decisions.
+- For verified editions without such a link, include an original official submission URL only if this invocation independently observed it for the same edition (for example from the speaker catalog, fresh source feed, or official page evidence in Steps 2–4). For non-Sessionize entries, require a fresh source record confirming the open call and current deadline. The branch's `_verified_this_run` flag alone is not evidence.
+
+Exclude closed, dropped, unverifiable, or failed entries. Never use a URL from the X snapshot, a stored URL without independent confirmation, or a synthesized verifier URL. Do not look up missing evidence.
+
+```bash
+snapshot=/workspace/group/state/social/x-conference-evidence.json
+if [ -f "$snapshot" ] && [ -r "$snapshot" ]; then
+  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py \
+      --official-urls "${official_cfp_urls[@]}" < "$snapshot"); then
+    printf '%s\n' "$leads"
+  fi
+fi
+```
+
+Keep `pointers` from successful JSON output in memory only for Step 9, and use any non-empty `uncorroborated` list only in the Step 8 run report. No output, read or helper failure, malformed output, or an empty `pointers` list means no usable leads. Continue normally without retry or fallback. If resuming without fresh Step 5 results in this invocation, proceed without leads. Do not read any other Socials files, call X or a provider, or use leads to expand the candidate pool, verification cohort, or relevance research. Never save leads in any checkpoint or in CFP state. No receiver outcome establishes X coverage. See the [receiver contract](references/x-evidence.md).
 
 ## Step 6 — Source routing, blocklist, and AI relevance analysis
 
@@ -250,7 +257,7 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 
 `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
 
-When Step 4 returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
+When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
 
 ## Step 9 — Sort and format output
 

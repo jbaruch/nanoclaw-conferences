@@ -51,18 +51,19 @@ def run(raw, tmp_path):
     )
 
 
-def run_step_4(local, official_urls=()):
-    step_4 = SKILL.read_text(encoding="utf-8").split("## Step 4", 1)[1].split("## Step 5", 1)[0]
+def run_post_verify(local, official_urls=()):
+    step_5 = SKILL.read_text(encoding="utf-8").split("## Step 5", 1)[1].split("## Step 6", 1)[0]
+    disposition = step_5.split("## After Step 5", 1)[1]
     command = next(
         block.split("```", 1)[0]
-        for block in step_4.split("```bash\n")[1:]
+        for block in disposition.split("```bash\n")[1:]
         if RECEIVER_MOUNT in block.split("```", 1)[0]
     )
     command = command.replace(SNAPSHOT_PATH, shlex.quote(str(local))).replace(
         f"python3 {RECEIVER_MOUNT}", shlex.join(COMMAND)
     )
     return subprocess.run(
-        ["bash", "-e", "-c", f'official_cfp_urls=("$@")\n{command}', "step4", *official_urls],
+        ["bash", "-e", "-c", f'official_cfp_urls=("$@")\n{command}', "post-verify", *official_urls],
         cwd=local.parent,
         capture_output=True,
         text=True,
@@ -71,7 +72,7 @@ def run_step_4(local, official_urls=()):
 
 
 @pytest.mark.parametrize("case", ["missing", "malformed", "empty", "stale", "fresh-duplicate"])
-def test_step_4_public_snapshot_is_optional(case, tmp_path):
+def test_post_verify_public_snapshot_is_optional(case, tmp_path):
     local = tmp_path / "x-conference-evidence.json"
     fresh = pointer()
     payloads = {
@@ -86,7 +87,7 @@ def test_step_4_public_snapshot_is_optional(case, tmp_path):
     state.write_text("{}", encoding="utf-8")
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
-    result = run_step_4(local)
+    result = run_post_verify(local)
 
     assert result.returncode == 0, result.stderr
     if case in {"missing", "malformed"}:
@@ -107,7 +108,7 @@ def test_step_4_public_snapshot_is_optional(case, tmp_path):
     [(None, True), ("jvm-workshop-2026", True), ("jvm-workshop-2027", False)],
     ids=["no-official-record", "other-edition", "exact-official-edition"],
 )
-def test_step_4_disposition_does_not_admit_or_duplicate_a_candidate(
+def test_post_verify_disposition_does_not_admit_or_duplicate_a_candidate(
     tmp_path, official_slug, expected_uncorroborated
 ):
     fresh = pointer()
@@ -133,7 +134,7 @@ def test_step_4_disposition_does_not_admit_or_duplicate_a_candidate(
     checkpoint.write_text(json.dumps(pool), encoding="utf-8")
     before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
 
-    result = run_step_4(local, [row["cfp_url"] for row in pool])
+    result = run_post_verify(local, [row["cfp_url"] for row in pool])
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
@@ -150,6 +151,63 @@ def test_step_4_disposition_does_not_admit_or_duplicate_a_candidate(
     assert prepared["sessionize"] == (
         [{"id": official_slug, "cohort": "new", "slug": official_slug}] if official_slug else []
     )
+
+
+@pytest.mark.parametrize(
+    ("verdict", "link_present", "expected_uncorroborated"),
+    [
+        ("verified", True, False),
+        ("verified", False, True),
+        ("dismiss", True, True),
+        ("verify_failed", False, True),
+    ],
+    ids=["tracked-open", "synthesized-only", "tracked-closed", "tracked-failed"],
+)
+def test_post_verify_disposition_uses_fresh_original_link_for_tracked_slug(
+    tmp_path, monkeypatch, verify_sessionize, verdict, link_present, expected_uncorroborated
+):
+    module, run_dir = verify_sessionize
+    fresh = pointer()
+    official_url = fresh["event_url"] + "/"
+    slug = "jvm-workshop-2027"
+    event = {
+        "name": "JVM Workshop",
+        "cfpDates": {"endUtc": "2999-12-31T23:59:59Z", "end": "2999-12-31"},
+    }
+    if link_present:
+        event["cfpLink"] = official_url
+    if verdict == "dismiss":
+        event["cfpDates"] = {"endUtc": "2020-12-31T00:00:00Z", "end": "2020-12-31"}
+
+    stored = {"cfp_url": official_url, "status": "open", "source": "sessionize-speaker-api"}
+    state = tmp_path / "cfp-state.json"
+    state.write_text(json.dumps({slug: stored}), encoding="utf-8")
+    build = run_path(str(SCRIPT.with_name("discover-open-cfps.py")))["build_candidates"]
+    pool = build([event | {"cfpLink": official_url}], set(json.loads(state.read_text())))
+    assert pool["candidates"] == []
+
+    prep = module.prepare([stored | {"id": slug, "cohort": "stored"}])
+    assert prep["sessionize"] == [{"id": slug, "cohort": "stored", "slug": slug}]
+    normalized = {"slug": slug, **module.normalize_event(event, slug)}
+    assert normalized["cfp_url"] == official_url  # identical even when synthesized
+    fetched = {"slug": slug, "error": "offline"} if verdict == "verify_failed" else normalized
+    monkeypatch.setattr(module, "fetch_events", lambda *_: [fetched])
+    verified = module.drive(prep, "unused", "unused", run_dir)
+    assert [decision["action"] for decision in verified["decisions"]] == [verdict]
+    assert verified["official_submission_urls"] == (
+        [] if expected_uncorroborated else [official_url]
+    )
+    local = tmp_path / "x-conference-evidence.json"
+    local.write_text(json.dumps(snapshot(fresh)), encoding="utf-8")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    result = run_post_verify(local, verified["official_submission_urls"])
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == report(fresh) | {
+        "uncorroborated": [fresh["event_url"]] if expected_uncorroborated else [],
+    }
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
 @pytest.mark.parametrize("copies", [1, 2], ids=["valid-pointer", "duplicate-pointer"])

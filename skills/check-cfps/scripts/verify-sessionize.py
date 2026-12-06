@@ -71,6 +71,7 @@ Output (stdout, JSON):
   {"prep": <prepare() output>,
    "results": [<normalized event array, [] when no slug needed verifying>],
    "decisions": [...], "summary": {...},      # from apply_results()
+   "official_submission_urls": ["<original cfpLink from a verified decision>", ...],
    "non_sessionize": ["<id>", ...],           # caller marks _verified_this_run
    "evidence": {"run_date", "slugs_expected", "sessionize_total", "live_call",
                 "verified", "dismissed", "dropped", "verify_failed"}}
@@ -167,6 +168,7 @@ def normalize_event(event: dict, slug: str) -> dict:
     event_dates = _obj(event.get("eventDates"))
     location = _obj(event.get("location"))
     timezone_ = _obj(event.get("timezone"))
+    original_link = event.get("cfpLink")
     return {
         "name": event.get("name"),
         "cfp_open": _cfp_open(cfp_dates.get("endUtc")),
@@ -183,7 +185,8 @@ def normalize_event(event: dict, slug: str) -> dict:
         "is_online": event.get("isOnline"),
         "is_user_group": event.get("isUserGroup"),
         "website": event.get("website"),
-        "cfp_url": event.get("cfpLink") or f"https://sessionize.com/{slug}/",
+        "cfp_url": original_link or f"https://sessionize.com/{slug}/",
+        "official_submission_url": original_link if isinstance(original_link, str) else None,
         "expenses_covered": _obj(event.get("expensesCovered")),
         "organizer": event.get("organizer"),
     }
@@ -285,9 +288,15 @@ def drive(prep: dict, base: str, api_key: str, run_dir: Path) -> dict:
     }
     _write_evidence(run_dir, evidence)
 
+    official_submission_urls = dict.fromkeys(
+        decision["event"]["official_submission_url"]
+        for decision in applied["decisions"]
+        if decision["action"] == "verified" and decision["event"].get("official_submission_url")
+    )
     return {
         "prep": prep,
         "results": results,
+        "official_submission_urls": list(official_submission_urls),
         "decisions": applied["decisions"],
         "summary": summary,
         "non_sessionize": prep["non_sessionize"],
