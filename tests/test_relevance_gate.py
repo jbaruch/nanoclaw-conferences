@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/nightly-cfp-sync/scripts"
 
 
 @pytest.fixture

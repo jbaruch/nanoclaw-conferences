@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/run-state.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/run-state.py.
 
 Locks down the resumable-pipeline checkpoint store
 (jbaruch/nanoclaw-conferences#4 — a token-limit continuation lost the

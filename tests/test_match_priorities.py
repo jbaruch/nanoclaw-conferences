@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/match-priorities.py.
+"""Tests for skills/nightly-cfp-sync/scripts/match-priorities.py.
 
 Path C of jbaruch/nanoclaw-admin#308 — the deterministic prefilter that
 PROPOSES priority-interest matches. Locks the two bugs the runtime
@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_REL = "skills/check-cfps/scripts/match-priorities.py"
+SCRIPT_REL = "skills/nightly-cfp-sync/scripts/match-priorities.py"
 
 # Fixed priorities config mirroring the documented shape (state-management.md).
 PRIORITIES = {

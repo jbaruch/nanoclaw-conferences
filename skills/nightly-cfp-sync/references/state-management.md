@@ -1,12 +1,12 @@
 # cfp-state.json — State Management
 
-Referenced from `check-cfps` SKILL.md ("State Management"). Full schema lives at `/workspace/group/cfp-state.json`; relevance criteria at `/workspace/group/RELEVANCE-CRITERIA.md`.
+Full schema lives at `/workspace/group/cfp-state.json`; relevance criteria at `/workspace/group/RELEVANCE-CRITERIA.md`.
 
 ## Status values
 
 `open`, `approved`, `dismissed`, `conflict`, `sent`, `remind`, `expired`. User wording like "submitted to [conf]" normalizes to `status: sent`; `submitted` is not a distinct status.
 
-`expired` has a single writer: `scripts/expire-cfps.py` (check-cfps Step 5 pre-verify), which closes out stale non-Sessionize `open`/`approved` rows past their deadline-of-record (jbaruch/nanoclaw-conferences#27); Sessionize rows are instead dismissed by the live-verify "MISSED" path. Expiry overrides `shown_in_brief` stickiness (same basis as the Step 8 confirmed-closed exception) but never touches `user_actioned: true` rows. Revival: `expired` slugs are not hidden by the fetcher's state filter, so a CFP re-listed upstream with an extended deadline re-enters as a candidate and is rewritten from the fresh verdict.
+`expired` has a single writer: `scripts/expire-cfps.py` (discovery Step 5 pre-verify), which closes out stale non-Sessionize `open`/`approved` rows past their deadline-of-record (jbaruch/nanoclaw-conferences#27); Sessionize rows are instead dismissed by the live-verify "MISSED" path. Expiry overrides `shown_in_brief` stickiness (same basis as the Step 8 confirmed-closed exception) but never touches `user_actioned: true` rows. Revival: `expired` slugs are not hidden by the fetcher's state filter, so a CFP re-listed upstream with an extended deadline re-enters as a candidate and is rewritten from the fresh verdict.
 
 ## Slug format
 
@@ -53,16 +53,16 @@ Tagging is two-stage (jbaruch/nanoclaw-admin#308): the deterministic prefilter `
 
 Every CFP record carries its own `schema_version` (currently `1`, introduced with `matched_interests` in jbaruch/nanoclaw-admin#308) so a shape change is auditable per `coding-policy: stateful-artifacts`.
 
-- **Owner / single writer-migrator:** `check-cfps`. Its Step 8 write phase runs `scripts/stamp-schema-version.py` — a deterministic, idempotent stamper that sets `schema_version` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`), so one run reliably migrates the whole file (replacing LLM hand-stamping). `schema_version` is the one owner-metadata field exempt from the "preserve `user_actioned` entirely" rule; the user-owned decision fields stay untouched. The same run reconciles `matched_interests` (tag, clear, or preserve per the rules above).
-- **Reader** (`morning-brief-cfp.py`): a non-owner reader. Per `stateful-artifacts`, a record whose `schema_version != 1` (including a legacy record with no version) is "no usable prior state" — skipped, not surfaced, until `check-cfps` migrates it. The reader never migrates; it tallies skipped records to stderr. `--mark-shown` only touches records that passed the gate and preserves their `schema_version` in place.
+- **Owner / single writer-migrator:** `nightly-cfp-sync`. Its Step 8 write phase runs `scripts/stamp-schema-version.py` — a deterministic, idempotent stamper that sets `schema_version` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`), so one run reliably migrates the whole file (replacing LLM hand-stamping). `schema_version` is the one owner-metadata field exempt from the "preserve `user_actioned` entirely" rule; the user-owned decision fields stay untouched. The same run reconciles `matched_interests` (tag, clear, or preserve per the rules above).
+- **Reader** (`morning-brief-cfp.py`): a non-owner reader. Per `stateful-artifacts`, a record whose `schema_version != 1` (including a legacy record with no version) is "no usable prior state" — skipped, not surfaced, until `nightly-cfp-sync` migrates it. The reader never migrates; it tallies skipped records to stderr. `--mark-shown` only touches records that passed the gate and preserves their `schema_version` in place.
 - **Other readers** (`dedup-by-url.py`, `system-audit.py`): operate on version-independent structural fields (`cfp_url`/slug dedup, script inventory), not the `matched_interests` shape, so this version does not gate them.
-- **Migration window:** a pre-#308 file has no `schema_version` on any record; until `check-cfps` next runs (nightly housekeeping or a manual invocation) the reader surfaces no CFPs. `check-cfps`'s deterministic stamper brings every record to `1` on its next run, after which the reader resumes. No data rewrite beyond the stamp is needed — absent `matched_interests` on a version-1 record is already the pinned default.
+- **Migration window:** a pre-#308 file has no `schema_version` on any record; until `nightly-cfp-sync` next runs (nightly housekeeping or a manual invocation) the reader surfaces no CFPs. `nightly-cfp-sync`'s deterministic stamper brings every record to `1` on its next run, after which the reader resumes. No data rewrite beyond the stamp is needed — absent `matched_interests` on a version-1 record is already the pinned default.
 
 ## Freshness heartbeat — `_last_checked`
 
-Top-level `_`-prefixed config field (not a CFP record). The UTC ISO-8601 instant the check-cfps pipeline last ran to completion, **independent of whether any record changed** — a run that re-verified everything and changed nothing still advances it. It answers "did the pipeline run?", which per-record `updated`/`last_verified` cannot: those stay put when nothing changed, so a healthy idle pipeline looks identical to a dead one if you read them alone.
+Top-level `_`-prefixed config field (not a CFP record). The UTC ISO-8601 instant the discovery pipeline last ran to completion, **independent of whether any record changed** — a run that re-verified everything and changed nothing still advances it. It answers "did the pipeline run?", which per-record `updated`/`last_verified` cannot: those stay put when nothing changed, so a healthy idle pipeline looks identical to a dead one if you read them alone.
 
-- **Single writer:** `check-cfps` Step 8, via `scripts/stamp-last-checked.py` — the sole writer, run on every successful pipeline pass. Not LLM hand-written.
+- **Single writer:** `nightly-cfp-sync` Step 8, via `scripts/stamp-last-checked.py` — the sole writer, run on every successful pipeline pass. Not LLM hand-written.
 - **Distinct from the cadence cursor:** `nightly-cfp-sync-cursor.json` `last_run` records the last successful cadence refresh; `_last_checked` records when discovery last completed with verification evidence, including interactive runs.
 - A frozen `_last_checked` (older than the longest expected gap between runs) means the pipeline genuinely stopped running — a real alert.
 

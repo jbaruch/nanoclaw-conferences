@@ -1,4 +1,4 @@
-"""Baseline tests for skills/check-cfps/scripts/check-cfps-fetch.py.
+"""Baseline tests for skills/nightly-cfp-sync/scripts/check-cfps-fetch.py.
 
 Locks down the documented contract per `coding-policy: testing-standards`:
 

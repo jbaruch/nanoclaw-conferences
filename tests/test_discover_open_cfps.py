@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/discover-open-cfps.py.
+"""Tests for skills/nightly-cfp-sync/scripts/discover-open-cfps.py.
 
 Step 2 new-candidate discovery must be produced by code, not improvised agent
 Python — on 2026-06-29 an inline parse read a ~260 KB payload as "1 event" and

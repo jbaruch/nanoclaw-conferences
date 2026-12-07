@@ -8,13 +8,14 @@ from runpy import run_path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/prepare-x-evidence.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "skills/nightly-cfp-sync/scripts/prepare-x-evidence.py"
 PREPARE = run_path(str(SCRIPT))["prepare"]
 NOW = datetime(2026, 12, 4, 18, tzinfo=UTC)
 COMMAND = (sys.executable, str(SCRIPT), "--now", NOW.strftime("%Y-%m-%dT%H:%M:%SZ"))
 SKILL = SCRIPT.parent.parent / "references" / "discovery-workflow.md"
 SNAPSHOT_PATH = "/workspace/group/state/social/x-conference-evidence.json"
-RECEIVER_MOUNT = "/home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py"
+RECEIVER_MOUNT = "/home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/prepare-x-evidence.py"
 
 
 def pointer(post_id="101", **overrides):

@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["skills/check-cfps/scripts"]
+pythonpath = ["skills/nightly-cfp-sync/scripts"]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]

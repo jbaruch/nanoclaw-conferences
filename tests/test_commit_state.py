@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/commit-state.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/commit-state.py.
 
 Locks down the lock-owning Step 8 committer's contract
 (jbaruch/nanoclaw-conferences#35 — the agent never writes
@@ -505,7 +505,7 @@ def test_a_confirmed_submission_overrides_an_earlier_owner_decision(tmp_path):
     state_path = tmp_path / "cfp-state.json"
     state_path.write_text(json.dumps({"conf": {"status": "approved", "user_actioned": True}}))
     payload = json.dumps({"conf": {"status": "sent", "user_actioned": True}})
-    script = str(Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/commit-state.py")
+    script = str(CURSOR_SCRIPT.with_name("commit-state.py"))
 
     guarded = subprocess.run(
         [sys.executable, script, "--state", str(state_path)],

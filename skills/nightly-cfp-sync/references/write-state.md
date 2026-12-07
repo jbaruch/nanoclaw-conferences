@@ -1,6 +1,6 @@
 # State-write procedure
 
-Required procedure for check-cfps Step 8, in both scheduled and interactive modes. Execute in order; return to Step 8 for the internal report. Paths beginning `references/` are relative to the owner skill directory.
+Required procedure for Step 8 of `references/discovery-workflow.md`, in both scheduled and interactive modes. Execute in order; return to Step 8 for the internal report. Paths beginning `references/` are relative to the owner skill directory.
 
 **Pre-write: dedup by URL.** Run the dedup script against on-disk state to collapse any two entries whose `cfp_url` normalises to the same `<host><path>` (lowercase host, scheme/query/fragment dropped, trailing `/` stripped):
 
@@ -61,7 +61,7 @@ Then apply priority rules (earlier wins):
    python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/stamp-last-checked.py
    ```
 
-   The default requires a verdict for every Sessionize entry and zero failures. Only a direct interactive check-cfps run uses the existing partial-success policy:
+   The default requires a verdict for every Sessionize entry and zero failures. Only a direct interactive discovery run uses the existing partial-success policy:
 
    ```bash
    python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/stamp-last-checked.py --allow-partial

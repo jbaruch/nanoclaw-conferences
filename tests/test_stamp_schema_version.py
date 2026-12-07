@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/stamp-schema-version.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/stamp-schema-version.py.
 
 Locks down the deterministic owner-migration contract (#308, 2026-05-31
 incident — LLM hand-stamping left 0 of 642 records stamped, blanking the

@@ -1,6 +1,6 @@
 # Invariants and Verification-failure Contract
 
-Referenced from `check-cfps` SKILL.md. The skill's write-discipline rules and the Step 5 failure-handling protocol live here; SKILL.md links to this file rather than restating the rules per step.
+Apply these write invariants throughout `references/discovery-workflow.md`. The verification-failure protocol applies in Step 5 of that workflow.
 
 ## Invariants (apply to every write)
 

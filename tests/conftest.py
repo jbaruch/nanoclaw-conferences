@@ -37,7 +37,7 @@ def check_cfps_fetch(tmp_path, monkeypatch):
     travel_path = tmp_path / "travel-schedule.json"
     module = _load(
         "check_cfps_fetch_under_test",
-        "skills/check-cfps/scripts/check-cfps-fetch.py",
+        "skills/nightly-cfp-sync/scripts/check-cfps-fetch.py",
     )
     monkeypatch.setattr(module, "STATE_PATH", state_path)
     monkeypatch.setattr(module, "TRAVEL_PATH", travel_path)
@@ -56,7 +56,7 @@ def state_lock():
     writer scripts load at import time."""
     return _load(
         "state_lock_under_test",
-        "skills/check-cfps/scripts/state_lock.py",
+        "skills/nightly-cfp-sync/scripts/state_lock.py",
     )
 
 
@@ -64,7 +64,7 @@ def state_lock():
 def update_travel_warnings():
     return _load(
         "update_travel_warnings_under_test",
-        "skills/check-cfps/scripts/update-travel-warnings.py",
+        "skills/nightly-cfp-sync/scripts/update-travel-warnings.py",
     )
 
 
@@ -77,7 +77,7 @@ def commit_state():
     capsys."""
     return _load(
         "commit_state_under_test",
-        "skills/check-cfps/scripts/commit-state.py",
+        "skills/nightly-cfp-sync/scripts/commit-state.py",
     )
 
 
@@ -93,7 +93,7 @@ def backfill_source():
     """
     return _load(
         "backfill_source_under_test",
-        "skills/check-cfps/scripts/backfill-source.py",
+        "skills/nightly-cfp-sync/scripts/backfill-source.py",
     )
 
 
@@ -108,7 +108,7 @@ def backfill_name():
     import path too."""
     return _load(
         "backfill_name_under_test",
-        "skills/check-cfps/scripts/backfill-name.py",
+        "skills/nightly-cfp-sync/scripts/backfill-name.py",
     )
 
 
@@ -123,7 +123,7 @@ def expire_cfps():
     `_atomic_write` (dedup-by-url.py) via sibling loads."""
     return _load(
         "expire_cfps_under_test",
-        "skills/check-cfps/scripts/expire-cfps.py",
+        "skills/nightly-cfp-sync/scripts/expire-cfps.py",
     )
 
 
@@ -139,7 +139,7 @@ def stamp_schema_version():
     """
     return _load(
         "stamp_schema_version_under_test",
-        "skills/check-cfps/scripts/stamp-schema-version.py",
+        "skills/nightly-cfp-sync/scripts/stamp-schema-version.py",
     )
 
 
@@ -154,7 +154,7 @@ def audit_sessionize_key_drift():
     """
     return _load(
         "audit_sessionize_key_drift_under_test",
-        "skills/check-cfps/scripts/audit-sessionize-key-drift.py",
+        "skills/nightly-cfp-sync/scripts/audit-sessionize-key-drift.py",
     )
 
 
@@ -169,7 +169,7 @@ def dedup_by_url():
     """
     return _load(
         "dedup_by_url_under_test",
-        "skills/check-cfps/scripts/dedup-by-url.py",
+        "skills/nightly-cfp-sync/scripts/dedup-by-url.py",
     )
 
 
@@ -185,7 +185,7 @@ def prepare_sessionize_batch():
     import path too."""
     return _load(
         "prepare_sessionize_batch_under_test",
-        "skills/check-cfps/scripts/prepare-sessionize-batch.py",
+        "skills/nightly-cfp-sync/scripts/prepare-sessionize-batch.py",
     )
 
 
@@ -201,7 +201,7 @@ def stamp_last_checked():
     subclass (same idiom as test_check_cfps_fetch's `checked_at`)."""
     return _load(
         "stamp_last_checked_under_test",
-        "skills/check-cfps/scripts/stamp-last-checked.py",
+        "skills/nightly-cfp-sync/scripts/stamp-last-checked.py",
     )
 
 
@@ -218,7 +218,7 @@ def run_state(tmp_path, monkeypatch):
     monkeypatch.setenv("CFP_RUN_STATE_DIR", str(run_dir))
     module = _load(
         "run_state_under_test",
-        "skills/check-cfps/scripts/run-state.py",
+        "skills/nightly-cfp-sync/scripts/run-state.py",
     )
     return module, run_dir
 
@@ -233,7 +233,7 @@ def apply_sessionize_results():
     contract."""
     return _load(
         "apply_sessionize_results_under_test",
-        "skills/check-cfps/scripts/apply-sessionize-results.py",
+        "skills/nightly-cfp-sync/scripts/apply-sessionize-results.py",
     )
 
 
@@ -256,7 +256,7 @@ def verify_sessionize(tmp_path, monkeypatch):
     monkeypatch.delenv("SESSIONIZE_API_BASE", raising=False)
     module = _load(
         "verify_sessionize_under_test",
-        "skills/check-cfps/scripts/verify-sessionize.py",
+        "skills/nightly-cfp-sync/scripts/verify-sessionize.py",
     )
     return module, run_dir
 
@@ -278,6 +278,6 @@ def discover_open_cfps(tmp_path, monkeypatch):
     monkeypatch.delenv("SESSIONIZE_API_BASE", raising=False)
     module = _load(
         "discover_open_cfps_under_test",
-        "skills/check-cfps/scripts/discover-open-cfps.py",
+        "skills/nightly-cfp-sync/scripts/discover-open-cfps.py",
     )
     return module, state_path

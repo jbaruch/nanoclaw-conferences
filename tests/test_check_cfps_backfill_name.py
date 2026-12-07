@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/backfill-name.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/backfill-name.py.
 
 Locks down the script's documented contract:
 

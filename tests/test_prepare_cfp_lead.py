@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/prepare-cfp-lead.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/nightly-cfp-sync/scripts/prepare-cfp-lead.py"
 EVIDENCE = {
     "name": "Synthetic Conf 2024",
     "cfp_url": "https://SESSIONIZE.COM/synthetic-2024?ref=tracking#cfp",

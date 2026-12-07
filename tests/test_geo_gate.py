@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/geo-gate.py (jbaruch/nanoclaw-conferences#91).
+"""Tests for skills/nightly-cfp-sync/scripts/geo-gate.py (jbaruch/nanoclaw-conferences#91).
 
 Locks the operator's travel policy as data: a recognized country outside
 `allowed_countries` is excluded, an alias resolves to its allowed name, a
@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_REL = "skills/check-cfps/scripts/geo-gate.py"
+SCRIPT_REL = "skills/nightly-cfp-sync/scripts/geo-gate.py"
 
 POLICY = {
     "allowed_countries": [

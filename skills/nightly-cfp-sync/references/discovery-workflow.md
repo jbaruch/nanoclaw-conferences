@@ -4,7 +4,7 @@ Resolve paths relative to the installed `tessl__nightly-cfp-sync` skill root.
 
 ## Scheduled execution
 
-- With a nightly precheck handoff, apply scheduled mode throughout this invocation, including resumed runs.
+- Keep the mode selected in the skill entry point throughout this invocation, including resumed runs. Scheduled mode requires this invocation's valid handoff.
 - In scheduled mode, use the co-shipped fetch and verification scripts and local files only. Do not call `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser-rendering tools, or delegate web research.
 - Apply the scheduled branches in Steps 4, 6, and 7.
 - Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation.
@@ -45,9 +45,9 @@ Resume is best-effort — stages are idempotent and Step 5 re-verifies the full 
 
 ## Step 2 — Sessionize speaker API candidates
 
-For a nightly handoff, use `candidates` from this invocation's **filtered** discovery
+In scheduled mode, use `candidates` from this invocation's **filtered** discovery
 object and proceed to Step 3 without running the speaker helper again.
-Otherwise use the command below.
+In interactive mode, use the command below.
 
 ```bash
 python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/discover-open-cfps.py
@@ -57,8 +57,9 @@ Discovers new Sessionize open-CFP candidates deterministically (needs the host-i
 
 ## Step 3 — Run fetch-and-filter script
 
-For a nightly handoff, use `fetch` from this invocation's **filtered** discovery
+In scheduled mode, use `fetch` from this invocation's **filtered** discovery
 object as the script output below, without running the fetch helper again.
+In interactive mode, run the fetch helper.
 
 ```bash
 python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/check-cfps-fetch.py
@@ -280,12 +281,12 @@ Format:
   [bot_notes — one line]
 ```
 
-If no open/approved CFPs: return nothing (wrap in `<internal>`).
+If there are no open/approved CFPs, leave the list empty and proceed to Step 10.
 
 Optional X leads may add a separate advisory note to an already selected CFP only if Step 5 freshly verified its Sessionize deadline and the pointer matches an official submission URL already observed independently for that exact edition (ignore only a trailing slash). Do not treat a normalized verifier URL or a stored URL of unknown provenance as independent evidence. If independent URL evidence is missing or attribution is ambiguous, omit the note without making another lookup. The note does not change eligibility, order, deadline, `Submit` URL, or `bot_notes`. Never show unmatched pointers as CFPs.
 
 ## Step 10 — Output
 
-Return the formatted, grouped list. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown. For a nightly handoff, do not return the list or the report to chat. Continue to the skill's cadence notices and cursor stamp.
+In scheduled mode, keep the list and report internal, even if the list is empty. Proceed immediately to Step 3 in `SKILL.md` for the cadence notices and cursor stamp.
 
-If `existing_verify_failed > 0`, append a short user-visible warning naming the count and the resulting `⚠️ STALE DATA` entries.
+In interactive mode, return the grouped list without dismissed or conflict CFPs. Note any unavailable sources. If `existing_verify_failed > 0`, append a short warning naming the count and the resulting `⚠️ STALE DATA` entries. If the list is empty and there are no notices, finish silently.

@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/stamp-last-checked.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/stamp-last-checked.py.
 
 Locks down the evidence-gated freshness-heartbeat contract:
   - #4: `_last_checked` is the freshness heartbeat (was frozen at 2026-04-22

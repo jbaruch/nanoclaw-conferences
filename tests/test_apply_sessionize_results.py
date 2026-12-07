@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/apply-sessionize-results.py.
+"""Tests for skills/nightly-cfp-sync/scripts/apply-sessionize-results.py.
 
 Contract (Step 5 result application):
   - cfp_open False -> drop (new) / dismiss-MISSED (stored).

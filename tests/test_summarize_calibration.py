@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/summarize-calibration.py"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "skills/nightly-cfp-sync/scripts/summarize-calibration.py"
 
 
 def run(data):

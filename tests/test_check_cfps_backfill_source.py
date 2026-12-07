@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/backfill-source.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/backfill-source.py.
 
 Locks down the script's documented contract:
   - Idempotent: running on already-sourced entries leaves them alone.

@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/dedup-by-url.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/dedup-by-url.py.
 
 Locks down the script's documented contract:
 

@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/verify-sessionize.py.
+"""Tests for skills/nightly-cfp-sync/scripts/verify-sessionize.py.
 
 The driver collapses prepare -> per-slug live events fetch -> apply into one
 step so the Sessionize round-trip can't be skipped by the agent

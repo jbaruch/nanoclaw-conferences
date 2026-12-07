@@ -31,12 +31,17 @@ NanoClaw overlay.
 
 ### Cutover prerequisite
 
-The staged Tessl package keeps interactive discovery in `check-cfps` and the
-06:30 local cadence in `nightly-cfp-sync`. Core keys the deployed row by
+The staged Tessl package puts the 06:30 local cadence and on-demand discovery
+in one skill, `nightly-cfp-sync`. Core keys the deployed row by
 `cadence-registry::<groupFolder>::tessl__nightly-cfp-sync`. The declaration
 retains its cron, time zone, model, script path and evidence field, so registry
 reconciliation preserves the pending fire, pause status and task history.
 Personal account workflows belong in private Admin, outside both distributions.
+
+NanoClaw's `list-in-default-session: true` keeps this skill discoverable in chat
+without adding a cadence. Ask to “check CFPs” for interactive discovery or
+“refresh CFPs nightly” to run the scheduled flow manually. The separate Tessl
+`check-cfps` skill name is retired. The public-only ACR `check-cfps` is unchanged.
 
 Keep the incumbent installed and running until the private Admin replacement
 is verified through ordinary rollout and the ordinary Tessl rollout of this
@@ -98,8 +103,7 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Skill | Description |
 |-------|-------------|
-| [check-cfps](skills/check-cfps/SKILL.md) | Discovers and verifies public CFPs and maintains local discovery state on demand. |
-| [nightly-cfp-sync](skills/nightly-cfp-sync/SKILL.md) | Refreshes discovery on its cursor-gated cadence or on an explicit manual nightly sync. |
+| [nightly-cfp-sync](skills/nightly-cfp-sync/SKILL.md) | Owns the cursor-gated refresh and on-demand discovery, with one set of scripts and references. |
 
 ## Skill scripts
 
@@ -124,10 +128,7 @@ The skill bundle includes deterministic scripts the agent invokes from the SKILL
 - `scripts/audit-sessionize-key-drift.py` — reports Sessionize slug drift in stored state
 - `scripts/state_lock.py` — shared advisory-flock module (not a CLI) that serialises every `cfp-state.json` mutator's read-modify-write
 
-The nightly skill contains its own workflow and helpers. Edit shared discovery
-resources under `skills/check-cfps` and run
-`python3 tools/sync-nightly-discovery.py` to refresh the packaged nightly copies.
-The distribution test checks for drift. The nightly skill owns two additional scripts:
+The same skill also owns the cadence-only scripts:
 
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass

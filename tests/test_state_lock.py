@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/state_lock.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/state_lock.py.
 
 Locks down the module's documented contract:
   - `locked()` creates the advisory lock file at the `<name>.lock`

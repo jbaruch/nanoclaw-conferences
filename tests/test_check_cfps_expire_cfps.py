@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/expire-cfps.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/expire-cfps.py.
 
 Locks down the script's documented contract (all runs pass an explicit
 `--today` so nothing here reads the wall clock):

@@ -1,4 +1,4 @@
-"""Tests for skills/check-cfps/scripts/prepare-sessionize-batch.py.
+"""Tests for skills/nightly-cfp-sync/scripts/prepare-sessionize-batch.py.
 
 Contract (Step 5 batch prep):
   - Routes entries by effective source — explicit `source`, else the

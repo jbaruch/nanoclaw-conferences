@@ -1,4 +1,4 @@
-"""Unit tests for skills/check-cfps/scripts/audit-sessionize-key-drift.py.
+"""Unit tests for skills/nightly-cfp-sync/scripts/audit-sessionize-key-drift.py.
 
 Locks down the documented contract:
   - Walks only sessionize-sourced entries; skips other sources, _-prefixed
