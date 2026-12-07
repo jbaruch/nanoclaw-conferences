@@ -14,22 +14,15 @@ Referenced from `check-cfps` SKILL.md ("State Management"). Full schema lives at
 
 ## User feedback actions
 
-Every state update below MUST also set `user_actioned: true`. Offering submission choices is not a state update.
+Every state update below MUST also set `user_actioned: true`.
 
 | User input | Action |
 |-----------|-------|
-| «подавай на [conf]» / "submit to [conf]" | Follow the proposal-selection flow below before submitting. |
 | "sent to [conf]" / "submitted to [conf]" | `status: sent`, `user_actioned: true`, update `updated` |
 | "not interested [conf]" / "skip [conf]" | `status: dismissed`, `user_actioned: true` |
 | "remind me [N] days before deadline [conf]" | `status: remind`, `remind_before_days: N`, `user_actioned: true` |
 | "remind me about [conf] in a week" | `status: remind`, `remind_before_days: 7`, `user_actioned: true` |
 | "show again [conf]" | remove entry from cfp-state.json (clears `user_actioned`) |
-
-### Select talks for this CFP
-
-1. Read the current CFP page, FAQ, or Sessionize event for its per-speaker proposal limit and tracks. Tell Baruch the verified limit, or say no limit is stated on the pages you could read. If the CFP could not be read, say so and stop before submission.
-2. Match the current-season talk catalog against this CFP's tracks. Offer each fitting proposal up to the cap in an `owner.answer.v1` card, with «Все подходящие» as the default for the offered set. Never reuse the last conference's set. If none fit, tell Baruch and stop.
-3. Use the owner's configured personal public-activity submission account from the private profile for both sign-in and the form contact email. For Google Forms, verify that the signed-in account shown in the form header matches that account, even if the contact field is correct. In the `owner.answer.v1` card, explicitly list the sign-in account and form contact email as separate entries, even when they are identical. If either identity is wrong, missing, or cannot be verified, tell the owner and stop before submission. Use the private profile for the actual email addresses and company/title values. Keep company/title and work logistics routing unchanged. Submit only after Baruch selects. Add Leonid as co-speaker when submitting “The Case of the Missing Bottleneck”. Record confirmed submissions using the sent action above.
 
 ## Calibration
 
@@ -65,16 +58,12 @@ Every CFP record carries its own `schema_version` (currently `1`, introduced wit
 - **Other readers** (`dedup-by-url.py`, `system-audit.py`): operate on version-independent structural fields (`cfp_url`/slug dedup, script inventory), not the `matched_interests` shape, so this version does not gate them.
 - **Migration window:** a pre-#308 file has no `schema_version` on any record; until `check-cfps` next runs (nightly housekeeping or a manual invocation) the reader surfaces no CFPs. `check-cfps`'s deterministic stamper brings every record to `1` on its next run, after which the reader resumes. No data rewrite beyond the stamp is needed — absent `matched_interests` on a version-1 record is already the pinned default.
 
-## Submitted CFPs
-
-`nightly-cfp-sync/scripts/mark-submitted.py` turns confirmation mail into `status: sent`, `user_actioned: true` and `submitted_talks`, a list of talk titles, through `commit-state.py`. To answer "what did we submit for these dates?", read the `sent` records and their `conf_date`. The mail is the proof: a submission with no confirmation mail is marked by hand as above.
-
 ## Freshness heartbeat — `_last_checked`
 
 Top-level `_`-prefixed config field (not a CFP record). The UTC ISO-8601 instant the check-cfps pipeline last ran to completion, **independent of whether any record changed** — a run that re-verified everything and changed nothing still advances it. It answers "did the pipeline run?", which per-record `updated`/`last_verified` cannot: those stay put when nothing changed, so a healthy idle pipeline looks identical to a dead one if you read them alone.
 
 - **Single writer:** `check-cfps` Step 8, via `scripts/stamp-last-checked.py` — the sole writer, run on every successful pipeline pass. Not LLM hand-written.
-- **Distinct from the wrapper cursor:** `nightly-cfp-sync-cursor.json` `last_run` records when the *wrapper* last fired (gates cadence); `_last_checked` records when *check-cfps itself* last ran, including direct (non-wrapper) invocations. Both exist on purpose.
+- **Distinct from the cadence cursor:** `nightly-cfp-sync-cursor.json` `last_run` records the last successful cadence refresh; `_last_checked` records when discovery last completed with verification evidence, including interactive runs.
 - A frozen `_last_checked` (older than the longest expected gap between runs) means the pipeline genuinely stopped running — a real alert.
 
 ## State format example

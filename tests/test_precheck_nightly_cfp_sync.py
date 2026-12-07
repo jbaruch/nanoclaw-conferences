@@ -17,8 +17,7 @@ import pytest
 from discovery_handoff import MAX_OUTPUT_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-LEGACY = "skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py"
-SCRIPT_REL = "skills/check-cfps/scripts/precheck-nightly-cfp-sync.py"
+SCRIPT_REL = "skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py"
 NOW = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
 
 
@@ -164,14 +163,11 @@ def test_main_fails_open_on_unexpected_error(precheck, monkeypatch, capsys):
 @pytest.fixture
 def staged_discovery(tmp_path):
     # Exercise the subprocess boundary in a clone with only local stub providers.
-    nightly = tmp_path / LEGACY
-    nightly.parent.mkdir(parents=True)
-    copyfile(REPO_ROOT / LEGACY, nightly)
     scripts = (tmp_path / SCRIPT_REL).parent
     scripts.mkdir(parents=True)
     # Freeze the process clock at the staged entry without adding a public CLI flag.
-    (scripts / Path(SCRIPT_REL).name).write_text(
-        "import sys\n"
+    entry = tmp_path / SCRIPT_REL
+    entry.write_text(
         "from datetime import datetime\n"
         "from precheck_impl import main\n"
         f"raise SystemExit(main(now=datetime.fromisoformat({NOW.isoformat()!r})))\n"
@@ -181,32 +177,39 @@ def staged_discovery(tmp_path):
         REPO_ROOT / scripts.relative_to(tmp_path) / "discovery_handoff.py",
         scripts / "discovery_handoff.py",
     )
-    return nightly, scripts
+    return entry, scripts
 
 
 @pytest.mark.parametrize(
     ("age_offset", "wake", "reason"),
     [(-1, False, "within_cadence"), (0, True, "cadence_elapsed")],
 )
-def test_registered_cadence_cap_matches_delegated_guard(
+def test_registered_cadence_preserves_the_wake_boundary(
     staged_discovery, tmp_path, age_offset, wake, reason
 ):
-    nightly, scripts = staged_discovery
-    frontmatter = (REPO_ROOT / LEGACY).parents[1].joinpath("SKILL.md").read_text().split("---")[1]
-    assert f'script: "scripts/{nightly.name}"' in frontmatter.splitlines()
+    entry, scripts = staged_discovery
+    script = REPO_ROOT / SCRIPT_REL
+    frontmatter = (script.parents[1] / "SKILL.md").read_text().split("---")[1]
+    assert f'script: "scripts/{entry.name}"' in frontmatter.splitlines()
     # The registry scans the declared script's source, not imported modules.
-    cap = re.search(r"^CADENCE\s*=\s*timedelta\(hours=(\d+)\)", nightly.read_text(), re.M)
+    cap = re.search(r"^CADENCE\s*=\s*timedelta\(hours=(\d+)\)", script.read_text(), re.M)
     assert cap is not None
     hours = int(cap[1])
     assert hours == 60
 
-    (scripts / "discover-open-cfps.py").write_text("""print('{"candidates": []}')""")
+    calls = scripts / "speaker.calls"
+    (scripts / "discover-open-cfps.py").write_text(
+        "from pathlib import Path\n"
+        "with Path(__file__).with_name('speaker.calls').open('a') as calls:\n"
+        "    calls.write('once\\n')\n"
+        """print('{"candidates": []}')\n"""
+    )
     (scripts / "check-cfps-fetch.py").write_text("""print('{"cfps": [], "feed_failure": false}')""")
     cursor = tmp_path / "cursor.json"
     last_run = NOW - timedelta(hours=hours, seconds=age_offset)
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": last_run.isoformat()}))
     run = subprocess.run(
-        [sys.executable, str(nightly)],
+        [sys.executable, str(entry)],
         capture_output=True,
         text=True,
         check=True,
@@ -219,8 +222,10 @@ def test_registered_cadence_cap_matches_delegated_guard(
     assert payload["data"]["cadence_hours"] == hours
     if wake:
         assert payload["data"]["discovery"]["status"] == "ready"
+        assert calls.read_text() == "once\n"
     else:
         assert "discovery" not in payload["data"]
+        assert not calls.exists()
 
 
 @pytest.mark.parametrize(
@@ -252,14 +257,14 @@ def test_registered_cadence_cap_matches_delegated_guard(
 def test_due_precheck_hands_off_stubbed_discovery(
     staged_discovery, tmp_path, speaker, fetch, status, diagnostic
 ):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     (scripts / "discover-open-cfps.py").write_text(speaker)
     (scripts / "check-cfps-fetch.py").write_text(fetch)
     cursor = tmp_path / "cursor.json"
     original = '{"schema_version": 1, "last_run": "2020-01-01T00:00:00Z"}'
     cursor.write_text(original)
     proc = subprocess.run(
-        [sys.executable, str(nightly)],
+        [sys.executable, str(entry)],
         capture_output=True,
         text=True,
         check=True,
@@ -283,8 +288,8 @@ def test_due_precheck_hands_off_stubbed_discovery(
 
 @pytest.mark.parametrize("slow", ["a", "b", "ab"])
 def test_slow_feed_does_not_discard_healthy_nightly_result(staged_discovery, slow):
-    nightly, scripts = staged_discovery
-    fetcher = REPO_ROOT / "skills/check-cfps/scripts/check-cfps-fetch.py"
+    entry, scripts = staged_discovery
+    fetcher = REPO_ROOT / "skills/nightly-cfp-sync/scripts/check-cfps-fetch.py"
     copyfile(fetcher, scripts / "real-fetch.py")
     (scripts / "discover-open-cfps.py").write_text(
         """print('{"candidates": [{"slug": "speaker-fixture"}]}')"""
@@ -350,7 +355,7 @@ raise SystemExit(main())
 """
     )
     run = subprocess.run(
-        [sys.executable, str(nightly), "--manual"],
+        [sys.executable, str(entry), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -385,11 +390,11 @@ raise SystemExit(main())
 
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
 def test_non_finite_discovery_wakes_with_strict_json(staged_discovery, number):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     candidate = f'{{"candidates":[{{"slug":"fixture","name":{number}}}]}}'
     (scripts / "discover-open-cfps.py").write_text(f"print({candidate!r})")
     run = subprocess.run(
-        [sys.executable, str(nightly), "--manual"],
+        [sys.executable, str(entry), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -418,13 +423,13 @@ def test_bounded_child_reader_times_out_even_with_stdout_open(staged_discovery):
 
 
 def test_manual_precheck_bypasses_cap(staged_discovery, tmp_path):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     (scripts / "discover-open-cfps.py").write_text("""print('{"candidates": []}')""")
     (scripts / "check-cfps-fetch.py").write_text("""print('{"cfps": [], "feed_failure": false}')""")
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": NOW.isoformat()}))
     run = subprocess.run(
-        [sys.executable, str(nightly), "--manual"],
+        [sys.executable, str(entry), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -438,7 +443,7 @@ def test_manual_precheck_bypasses_cap(staged_discovery, tmp_path):
 
 
 def test_due_oversize_discovery_is_a_parseable_failure(staged_discovery, tmp_path):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     for script, data in [
         ("discover-open-cfps.py", "{'candidates': [{'slug': 'fixture', 'name': '界' * 200000}]}"),
         ("check-cfps-fetch.py", "{'cfps': [], 'feed_failure': False}"),
@@ -456,7 +461,7 @@ def test_due_oversize_discovery_is_a_parseable_failure(staged_discovery, tmp_pat
     original = '{"schema_version":1,"last_run":"2020-01-01T00:00:00Z"}'
     cursor.write_text(original)
     run = subprocess.run(
-        [sys.executable, str(nightly)],
+        [sys.executable, str(entry)],
         capture_output=True,
         text=True,
         check=True,
@@ -512,31 +517,15 @@ def test_precheck_bad_handoff_wakes_for_failure(precheck, tmp_path, monkeypatch,
     assert result["data"]["discovery"]["error"].startswith("Sessionize discovery")
 
 
-def test_missing_staged_precheck_preserves_failure_wake(staged_discovery):
-    nightly, scripts = staged_discovery
-    (scripts / Path(SCRIPT_REL).name).unlink()
-    run = subprocess.run(
-        [sys.executable, str(nightly)],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=10,
-    )
-    payload = json.loads(run.stdout)
-    assert payload["wake_agent"] is True
-    assert payload["data"]["reason"] == "precheck_error"
-    assert "Check the skill installation" in payload["data"]["error"]
-
-
 def test_provider_failure_retains_safe_diagnostic_and_exit(staged_discovery, monkeypatch):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     copyfile(
-        REPO_ROOT / "skills/check-cfps/scripts/discover-open-cfps.py",
+        REPO_ROOT / "skills/nightly-cfp-sync/scripts/discover-open-cfps.py",
         scripts / "discover-open-cfps.py",
     )
     monkeypatch.delenv("SESSIONIZE_SPEAKER_KEY", raising=False)
     run = subprocess.run(
-        [sys.executable, str(nightly), "--manual"],
+        [sys.executable, str(entry), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -550,14 +539,14 @@ def test_provider_failure_retains_safe_diagnostic_and_exit(staged_discovery, mon
 
 
 def test_stderr_flood_is_drained_and_redacted(staged_discovery):
-    nightly, scripts = staged_discovery
+    entry, scripts = staged_discovery
     (scripts / "discover-open-cfps.py").write_text(
         "import sys\n"
         "sys.stderr.write('PRIVATE https://fixture.test/?token=fake\\n' * 50000)\n"
         "raise SystemExit(17)\n"
     )
     run = subprocess.run(
-        [sys.executable, str(nightly), "--manual"],
+        [sys.executable, str(entry), "--manual"],
         capture_output=True,
         text=True,
         check=True,

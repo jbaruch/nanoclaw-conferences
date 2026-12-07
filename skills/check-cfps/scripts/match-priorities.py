@@ -99,7 +99,7 @@ def load_interests(path: str | Path) -> list[dict]:
     if not isinstance(data, dict):
         raise ValueError(
             f"cfp-priorities.json at {p} must be a JSON object with a 'priority_interests' "
-            f"array — see check-cfps/references/state-management.md for the shape."
+            f"array — see references/state-management.md for the shape."
         )
     interests = data.get("priority_interests")
     if interests is None:
@@ -107,7 +107,7 @@ def load_interests(path: str | Path) -> list[dict]:
     if not isinstance(interests, list):
         raise ValueError(
             f"'priority_interests' in {p} must be a JSON array of interest objects — "
-            f"see check-cfps/references/state-management.md for the shape."
+            f"see references/state-management.md for the shape."
         )
     cleaned = [i for i in interests if isinstance(i, dict) and i.get("id")]
     for interest in cleaned:

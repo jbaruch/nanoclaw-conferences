@@ -13,8 +13,6 @@ Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` 
 5. **Travel-conflict detection** — cross-checks CFP conference dates against the trip schedule and flags overlaps
 6. **Priority-interest tagging** — deterministic prefilter plus AI arbitration against an owner-defined priority list
 
-The format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
-
 ## Installation
 
 ### ACR discovery package
@@ -28,15 +26,25 @@ acr install github:jbaruch/nanoclaw-conferences
 ACR ships only the [public CFP discovery skill](acr/skills/check-cfps/SKILL.md).
 It requires public web access from the host and uses only caller-supplied
 preferences. It does not use the NanoClaw CFP state, private profile, or
-Sessionize credentials. Proposal submission, conference follow-ups, and the
-nightly sync remain Tessl-only. Installing via ACR does not replace a running
+Sessionize credentials. ACR installs no cadence and does not replace a running
 NanoClaw overlay.
 
-The staged cadence precheck lives with the Tessl `check-cfps` discovery
-backend. The existing `nightly-cfp-sync` entry point runs it under the same
-schedule, cursor and watchdog contract. No new cadence is registered.
-The owner workflow, including account actions, remains on the existing
-Tessl routes until the private cutover is ready.
+### Cutover prerequisite
+
+The staged Tessl package keeps interactive discovery in `check-cfps` and the
+06:30 local cadence in `nightly-cfp-sync`. Core keys the deployed row by
+`cadence-registry::<groupFolder>::tessl__nightly-cfp-sync`. The declaration
+retains its cron, time zone, model, script path and evidence field, so registry
+reconciliation preserves the pending fire, pause status and task history.
+Personal account workflows belong in private Admin, outside both distributions.
+
+Keep the incumbent installed and running until the private Admin replacement
+is verified through ordinary rollout and the ordinary Tessl rollout of this
+package is verified in a representative environment. Before releasing the
+cutover to the incumbent, confirm the replacement account routes work, exactly
+one CFP cadence is active, and a scheduled run advances freshness and the cursor
+and emits the expected watchdog marker. A local validation or ACR publication
+does not satisfy this prerequisite.
 
 ### Legacy Tessl overlay
 
@@ -90,9 +98,8 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Skill | Description |
 |-------|-------------|
-| [conference-followups](skills/conference-followups/SKILL.md) | From Baruch's list of people met at a conference, find real addresses, draft one email each in his voice and post each as a one-tap «Отправить» card; calendar holds only for agreed meetings. |
-| [check-cfps](skills/check-cfps/SKILL.md) | Finds open CFPs relevant to the user across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in `cfp-state.json`. Use when the user asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, or where to submit a talk proposal. |
-| [nightly-cfp-sync](skills/nightly-cfp-sync/SKILL.md) | Cadence wrapper (cron `30 6`, precheck-gated by a filesystem cadence cursor) that runs `check-cfps` on a schedule, consumes the CFP list internally, and surfaces verification failures or missing-topic-evidence notices. Emits the observable-silence cursor marker the silent-success watchdog reads. |
+| [check-cfps](skills/check-cfps/SKILL.md) | Discovers and verifies public CFPs and maintains local discovery state on demand. |
+| [nightly-cfp-sync](skills/nightly-cfp-sync/SKILL.md) | Refreshes discovery on its cursor-gated cadence or on an explicit manual nightly sync. |
 
 ## Skill scripts
 
@@ -117,7 +124,10 @@ The skill bundle includes deterministic scripts the agent invokes from the SKILL
 - `scripts/audit-sessionize-key-drift.py` — reports Sessionize slug drift in stored state
 - `scripts/state_lock.py` — shared advisory-flock module (not a CLI) that serialises every `cfp-state.json` mutator's read-modify-write
 
-The `nightly-cfp-sync` cadence wrapper carries its own scripts:
+The nightly skill contains its own workflow and helpers. Edit shared discovery
+resources under `skills/check-cfps` and run
+`python3 tools/sync-nightly-discovery.py` to refresh the packaged nightly copies.
+The distribution test checks for drift. The nightly skill owns two additional scripts:
 
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass
@@ -193,7 +203,6 @@ defines the required settings and ecosystem coverage.
 
 ## Status
 
-- **V1.1** — adds the `nightly-cfp-sync` cadence wrapper alongside `check-cfps`, so the plugin owns both the user-driven CFP lookup and its scheduled refresh (mirrors `nanoclaw-flight-assist` bundling its `sync-tripit` cadence driver with `check-travel-bookings`). The wrapper materialises one `scheduled_tasks` row in chats that load this overlay.
 - **V1** — migrated `check-cfps` from `nanoclaw-admin` as a standalone per-chat overlay tile. Full multi-source discovery, source-aware Sessionize verification, AI relevance routing, persistent state with owner-side schema migration, travel-conflict detection, and priority-interest tagging.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history.

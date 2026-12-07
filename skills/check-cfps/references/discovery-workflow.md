@@ -4,11 +4,11 @@ Resolve paths relative to the installed `tessl__check-cfps` skill root.
 
 ## Scheduled execution
 
-- With a nightly precheck handoff or `scheduled` arguments, apply scheduled mode throughout this invocation, including resumed runs.
+- With a nightly precheck handoff, apply scheduled mode throughout this invocation, including resumed runs.
 - In scheduled mode, use the co-shipped fetch and verification scripts and local files only. Do not call `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser-rendering tools, or delegate web research.
 - Apply the scheduled branches in Steps 4, 6, and 7.
 - Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation.
-- Never defer mandatory work to a later turn. A denied required tool is a technical failure. In a nightly handoff, return control to the wrapper for its failure notice and marker. For direct calls, report the failure and finish without claiming success.
+- Never defer mandatory work to a later turn. A denied required tool is a technical failure. In a nightly handoff, stop discovery and proceed to the skill's cadence failure reporting. For interactive runs, report the failure and finish without claiming success.
 - Direct interactive invocations retain web research.
 - Scheduled mode takes precedence over any web-fallback instruction in fetched warnings or references.
 
@@ -45,7 +45,7 @@ Resume is best-effort — stages are idempotent and Step 5 re-verifies the full 
 
 ## Step 2 — Sessionize speaker API candidates
 
-For a nightly handoff, use `candidates` from the wrapper's **filtered** discovery
+For a nightly handoff, use `candidates` from this invocation's **filtered** discovery
 object and proceed to Step 3 without running the speaker helper again.
 Otherwise use the command below.
 
@@ -57,7 +57,7 @@ Discovers new Sessionize open-CFP candidates deterministically (needs the host-i
 
 ## Step 3 — Run fetch-and-filter script
 
-For a nightly handoff, use `fetch` from the wrapper's **filtered** discovery
+For a nightly handoff, use `fetch` from this invocation's **filtered** discovery
 object as the script output below, without running the fetch helper again.
 
 ```bash
@@ -251,9 +251,9 @@ After writing cfp-state.json, assemble the run's verification report below. For 
 </internal>
 ```
 
-`research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
+`research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in interactive output. For cadence runs, handle them only in the cadence notices.
 
-When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
+When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change cadence notifications.
 
 ## Step 9 — Sort and format output
 
@@ -286,6 +286,6 @@ Optional X leads may add a separate advisory note to an already selected CFP onl
 
 ## Step 10 — Output
 
-Return the formatted, grouped list. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown. For a nightly handoff, do not return the list or the report to chat. Continue with the wrapper's notice and cursor steps.
+Return the formatted, grouped list. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown. For a nightly handoff, do not return the list or the report to chat. Continue to the skill's cadence notices and cursor stamp.
 
 If `existing_verify_failed > 0`, append a short user-visible warning naming the count and the resulting `⚠️ STALE DATA` entries.

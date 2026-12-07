@@ -62,7 +62,7 @@ silently skipped, so an unreadable state file is a hard failure, never an
 empty state.
 
 Nightly only: `--defer-state-filter` skips local CFP state and travel reads and
-leaves source order and name collisions intact. After submission reconciliation,
+leaves source order and name collisions intact. On a scheduled wake,
 `--filter-nightly-handoff` reads the precheck data (or manual envelope) from
 stdin and applies current travel and CFP-state filters before deduplication,
 without fetching or writing anything.

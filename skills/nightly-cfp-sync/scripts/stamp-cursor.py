@@ -15,10 +15,10 @@ The stamp is now *gated on the verification heartbeat*. `stamp-last-checked.py`
 (check-cfps, Step 8, runs before this stamp) is the single writer of
 `cfp-state.json#_last_checked` and advances it to `now` only when this run's
 `verify-evidence.json` marker showed a live verification (or there was nothing
-to verify). So a `_last_checked` that advanced *during this wrapper run* is the
+to verify). So a `_last_checked` that advanced *during this cadence run* is the
 committed verdict that verification happened this run. This stamp reads that
 verdict rather than re-adjudicating the evidence marker itself: one predicate,
-one owner, and no cross-skill coupling to check-cfps' run-state internals.
+one owner, and no dependency on run-state internals.
 `_last_checked` is also the field this skill already declares as its `evidence:`
 in SKILL.md frontmatter.
 

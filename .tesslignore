@@ -60,3 +60,6 @@ Thumbs.db
 .idea/
 *.swp
 *~
+
+# Development-only materializer for the shared discovery resources.
+/tools/sync-nightly-discovery.py
