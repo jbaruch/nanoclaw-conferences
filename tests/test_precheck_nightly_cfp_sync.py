@@ -227,6 +227,93 @@ def test_due_precheck_hands_off_stubbed_discovery(
     assert cursor.read_text() == original
 
 
+@pytest.mark.parametrize("slow", ["a", "b", "ab"])
+def test_slow_feed_does_not_discard_healthy_nightly_result(staged_discovery, slow):
+    nightly, scripts = staged_discovery
+    fetcher = REPO_ROOT / "skills/check-cfps/scripts/check-cfps-fetch.py"
+    copyfile(fetcher, scripts / "real-fetch.py")
+    (scripts / "discover-open-cfps.py").write_text(
+        """print('{"candidates": [{"slug": "speaker-fixture"}]}')"""
+    )
+    (scripts / "check-cfps-fetch.py").write_text(
+        f"slow = {slow!r}\n"
+        """
+import io
+import json
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+from runpy import run_path
+from threading import Event
+
+attempts = Path(__file__).with_suffix(".calls")
+deadline_ms = int(datetime(2099, 1, 1, tzinfo=UTC).timestamp() * 1000)
+feeds = {
+    "https://developers.events/all-cfps.json": ("a", {
+        "untilDate": deadline_ms,
+        "link": "https://example.test/a",
+        "conf": {"name": "Source A Conf", "location": "London, UK", "date": [deadline_ms]},
+    }),
+    "https://javaconferences.org/conferences.json": ("b", {
+        "name": "Source B Conf",
+        "locationName": "Madrid, Spain",
+        "date": "2099-02-01",
+        "cfpEndDate": "2099-01-01",
+        "cfpLink": "https://example.test/b",
+    }),
+}
+
+class StalledBody(io.BytesIO):
+    def read(self, size=-1):
+        Event().wait()
+
+def urlopen(url, *, timeout):
+    source, row = feeds[url]
+    with attempts.open("a") as calls:
+        calls.write(source)
+    if source in slow:
+        return StalledBody()
+    return io.BytesIO(json.dumps([row]).encode())
+
+urllib.request.urlopen = urlopen
+main = run_path(str(Path(__file__).with_name("real-fetch.py")))["main"]
+main.__globals__["NIGHTLY_FEEDS_TIMEOUT"] = 1
+raise SystemExit(main())
+"""
+    )
+    run = subprocess.run(
+        ["python3", str(nightly), "--manual"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    assert run.stderr == ""
+    assert sorted((scripts / "check-cfps-fetch.calls").read_text()) == ["a", "b"]
+    payload = json.loads(run.stdout)
+    assert payload["wake_agent"] is True
+    discovery = payload["data"]["discovery"]
+    if slow == "ab":
+        assert discovery == {"status": "failed", "error": "All CFP feeds failed"}
+        return
+
+    assert discovery["status"] == "ready"
+    assert discovery["candidates"] == [{"slug": "speaker-fixture"}]
+    fetch = discovery["fetch"]
+    assert fetch["feed_failure"] is False
+    failed, healthy = (
+        ("developers.events", "javaconferences.org")
+        if slow == "a"
+        else ("javaconferences.org", "developers.events")
+    )
+    assert [row["source"] for row in fetch["cfps"]] == [healthy]
+    assert fetch["sources"][healthy]["status"] == "ok"
+    assert fetch["sources"][failed]["status"] == "unreachable"
+    assert fetch["warnings"] == [
+        f"Source {slow.upper()} ({failed}) unreachable: nightly fetch deadline exceeded"
+    ]
+
+
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
 @pytest.mark.parametrize(
     ("child", "diagnostic"),

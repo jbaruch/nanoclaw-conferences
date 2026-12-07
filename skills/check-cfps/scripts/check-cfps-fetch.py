@@ -73,8 +73,10 @@ import json
 import re
 import sys
 import urllib.request
+from concurrent.futures import Future, wait
 from datetime import UTC, date, datetime
 from pathlib import Path
+from threading import Thread
 
 
 def parse_flexible_date(s: str) -> date | None:
@@ -146,6 +148,8 @@ def make_slug(name: str, conf_date: str = "", deadline: str = "") -> str:
 SOURCE_A_NAME = "developers.events"
 SOURCE_B_NAME = "javaconferences.org"
 NIGHTLY_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
+# Leave time to merge and emit the report within the 40-second fetch stage.
+NIGHTLY_FEEDS_TIMEOUT = 30
 
 # What a malformed upstream RECORD can realistically raise as it is read:
 # a wrong type where a str/dict/number belongs (AttributeError, TypeError),
@@ -689,6 +693,39 @@ def filter_nightly_handoff(payload: object) -> dict:
     }
 
 
+def fetch_nightly_sources(warnings: list) -> tuple[tuple[list, dict], tuple[list, dict]]:
+    def start(fetch):
+        result = Future()
+
+        def run():
+            source_warnings = []
+            try:
+                rows, health = fetch(source_warnings, nightly=True)
+            except BaseException as exc:
+                result.set_exception(exc)
+            else:
+                result.set_result((rows, health, source_warnings))
+
+        # urllib's socket timeout is not a wall-clock deadline. A stuck read
+        # must not delay either the other source or this short-lived CLI's exit.
+        Thread(target=run, daemon=True).start()
+        return result
+
+    first = start(fetch_developers_events)
+    second = start(fetch_javaconferences)
+    completed, _ = wait((first, second), timeout=NIGHTLY_FEEDS_TIMEOUT)
+
+    def collect(result, label, name):
+        if result not in completed:
+            warnings.append(f"{label} ({name}) unreachable: nightly fetch deadline exceeded")
+            return [], _health("unreachable")
+        rows, health, source_warnings = result.result()
+        warnings.extend(source_warnings)
+        return rows, health
+
+    return collect(first, "Source A", SOURCE_A_NAME), collect(second, "Source B", SOURCE_B_NAME)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -711,8 +748,11 @@ def main(argv: list[str] | None = None) -> int:
     today = date.today()
 
     # Fetch
-    source_a, health_a = fetch_developers_events(warnings, nightly=args.defer_state_filter)
-    source_b, health_b = fetch_javaconferences(warnings, nightly=args.defer_state_filter)
+    if args.defer_state_filter:
+        (source_a, health_a), (source_b, health_b) = fetch_nightly_sources(warnings)
+    else:
+        source_a, health_a = fetch_developers_events(warnings)
+        source_b, health_b = fetch_javaconferences(warnings)
     all_cfps = source_a + source_b
     sources = {SOURCE_A_NAME: health_a, SOURCE_B_NAME: health_b}
     feed_failure = all(h["status"] in FAILED_STATUSES for h in sources.values())
