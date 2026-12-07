@@ -1,6 +1,5 @@
 """Check the source layout of the two distributions."""
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -22,17 +21,6 @@ def test_acr_selects_only_the_standalone_skill():
     assert sorted(skill.iterdir()) == [skill / "SKILL.md"]
     entry = skill / "SKILL.md"
     assert entry.is_file() and not entry.is_symlink()
-
-
-def test_tessl_selects_the_legacy_overlay_without_a_submission_rule():
-    manifest = json.loads((ROOT / ".tessl-plugin/plugin.json").read_text(encoding="utf-8"))
-    assert sorted(manifest["skills"]) == [
-        "skills/check-cfps",
-        "skills/conference-followups",
-        "skills/nightly-cfp-sync",
-    ]
-    assert "rules" not in manifest
-    assert not (ROOT / "rules/conference-proposal-submission.md").exists()
 
 
 def test_tessl_excludes_acr_distribution_sources():

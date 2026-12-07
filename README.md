@@ -1,7 +1,5 @@
 # jbaruch/nanoclaw-conferences
 
-[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fjbaruch%2Fnanoclaw-conferences)](https://tessl.io/registry/jbaruch/nanoclaw-conferences)
-
 Conference CFP discovery for NanoClaw. Finds open calls-for-papers relevant to the user across Java/AI/developer conferences, ranks them by relevance, and maintains persistent per-CFP state (sent / dismissed / remind) across sessions so the same conference is never surfaced twice.
 
 Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` mechanism.
@@ -19,20 +17,6 @@ The format-independent submissions ledger records evidenced per-event/talk facts
 
 ## Installation
 
-### Tessl overlay
-
-```
-tessl install jbaruch/nanoclaw-conferences
-```
-
-Add to a chat's overlay tile list via `update_group_config`:
-
-```
-additionalTiles: ["nanoclaw-conferences"]
-```
-
-Load the overlay at the **main or trusted** tier — the skill reads `/workspace/trusted/user_professional.md` for the user's speaking topics.
-
 ### ACR discovery package
 
 Once an ACR release is available, install it in an ACR-managed checkout with:
@@ -47,6 +31,20 @@ preferences. It does not use the NanoClaw CFP state, private profile, or
 Sessionize credentials. Proposal submission, conference follow-ups, and the
 nightly sync remain Tessl-only. Installing via ACR does not replace a running
 NanoClaw overlay.
+
+### Legacy Tessl overlay
+
+```
+tessl install jbaruch/nanoclaw-conferences
+```
+
+For existing NanoClaw overlay consumers, add to a chat's overlay tile list via `update_group_config`:
+
+```
+additionalTiles: ["nanoclaw-conferences"]
+```
+
+Load the overlay at the **main or trusted** tier — the skill reads `/workspace/trusted/user_professional.md` for the user's speaking topics.
 
 ## Required environment
 
