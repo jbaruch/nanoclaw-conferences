@@ -1,0 +1,44 @@
+name: Publish ACR Package
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write # The publisher creates the immutable version tag and release.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exact main ref
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != 'refs/heads/main' ]; then
+            echo '::error::ACR publication requires refs/heads/main. Select main and dispatch again.' >&2
+            exit 2
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jbaruch/agentic-context-registry
+          ref: 7ddd0254d2cb9a1e1a3c0558a7409f677e9d7ef4
+          # Keep publisher sources Git-ignored so the release checkout stays clean.
+          path: build/acr
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: build/acr/go.mod
+          cache: false
+      - name: Build pinned ACR publisher
+        working-directory: build/acr
+        run: go build -o "$RUNNER_TEMP/acr" ./cmd/acr
+      - uses: jbaruch/coding-policy/.github/actions/publish-acr@edb984e4b62e4b86d1022969d799320d2c8f6bea # main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          bin-directory: ${{ runner.temp }}
+          source-commit: ${{ github.sha }}

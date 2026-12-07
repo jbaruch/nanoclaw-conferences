@@ -13,6 +13,10 @@ pyproject.toml
 requirements-dev.txt
 /renovate.json
 
+# Sources for the separate public ACR distribution.
+/acr/
+/agent-plugin.yaml
+
 # Python build artifacts
 __pycache__/
 *.pyc
