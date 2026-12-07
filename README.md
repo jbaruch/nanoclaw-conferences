@@ -32,6 +32,12 @@ Sessionize credentials. Proposal submission, conference follow-ups, and the
 nightly sync remain Tessl-only. Installing via ACR does not replace a running
 NanoClaw overlay.
 
+The staged cadence precheck lives with the Tessl `check-cfps` discovery
+backend. The existing `nightly-cfp-sync` entry point runs it under the same
+schedule, cursor and watchdog contract. No new cadence is registered.
+The owner workflow, including account actions, remains on the existing
+Tessl routes until the private cutover is ready.
+
 ### Legacy Tessl overlay
 
 ```

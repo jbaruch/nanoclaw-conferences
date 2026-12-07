@@ -17,7 +17,7 @@ Process steps in order. Do not skip ahead.
 
 Run this wrapper silently. It consumes the inner skill's CFP list internally and surfaces only verification failures or missing-topic-evidence notices; the wrapper otherwise adds only cadence-cursor management and the observable-silence marker the silent-success watchdog reads from `task_run_logs.result`.
 
-The fire-time precheck (`scripts/precheck-nightly-cfp-sync.py`) gates wake-ups by a filesystem cadence cap — the cap value and the wake/skip predicate are the script's contract (`CADENCE` constant). Design rationale in `references/cadence-rationale.md`.
+The fire-time precheck (`scripts/precheck-nightly-cfp-sync.py`) gates wake-ups by a filesystem cadence cap — the cap and wake/skip contract are documented in `references/cadence-rationale.md`.
 
 ## Step 1 — Refresh CFP data
 
@@ -78,13 +78,13 @@ without re-fetching discovery or invoking another skill. On technical failure
 send one notice and finish with the same failure marker.
 
 Consume the resulting verification report and formatted list internally.
-If `existing_verify_failed > 0`, forward a short notice via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: <N> stored CFPs failed Sessionize verification this run; bot_notes prefixed with ⚠️ STALE DATA. Will retry next cycle."`). That notice drives the `surfaced` word in Step 3.
+If `existing_verify_failed > 0`, forward a short notice via `mcp__nanoclaw__send_message` (например, `"check-cfps: Не удалось проверить в Sessionize сохранённые CFP (<N>). Записи помечены ⚠️ STALE DATA. Повторю проверку в следующем цикле."`). That notice drives the `surfaced` word in Step 3.
 
 Also read `research_warnings` from that report, defaulting to an empty array when absent. If non-empty, send one short notice via `mcp__nanoclaw__send_message` naming the affected CFPs and the missing topic evidence. State that new uncertain candidates were not saved and existing decisions were preserved. This notice also selects `surfaced` in Step 3.
 
 Read `policy_warnings` the same way. If non-empty, send one short notice naming each operator policy file that could not be used and its diagnostic, and say the run went on without that filter. This notice also selects `surfaced` in Step 3.
 
-`verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed normally. `"skipped"` means the freshness heartbeat did NOT advance (verification was skipped, unavailable, or failed for part of the cohort), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not complete this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
+`verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed normally. `"skipped"` means the freshness heartbeat did NOT advance (verification was skipped, unavailable, or failed for part of the cohort), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (например, `"check-cfps: Проверка в Sessionize не завершилась, отметка последней проверки не обновлена. Повторю при следующем запуске."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
 
 On *technical* failure (the fetch script's `feed_failure` flag, or a required tool denied), notify Baruch via `mcp__nanoclaw__send_message`, do NOT stamp the cursor — emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` as your final turn text and finish here. The next cadence fire retries.
 

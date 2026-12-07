@@ -51,14 +51,27 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlparse
+
+from discovery_handoff import (
+    NIGHTLY_RESPONSE_MAX_BYTES,
+    SPEAKER_HTTP_FAILURE,
+    SPEAKER_INVALID_RESPONSE,
+    SPEAKER_KEY_MISSING,
+    SPEAKER_OVERSIZE,
+    SPEAKER_TRANSPORT_FAILURE,
+)
 
 DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 DEFAULT_API_BASE = "https://sessionize.com/api/universal"
 SESSIONIZE_SOURCE = "sessionize-speaker-api"
 HTTP_TIMEOUT = 15
-NIGHTLY_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
+
+
+class ResponseTooLarge(ValueError):
+    """The nightly response exceeded its read budget."""
 
 
 def _obj(value: object) -> dict:
@@ -148,7 +161,7 @@ def fetch_open_cfps(base: str, api_key: str, *, nightly: bool = False) -> list:
     with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as resp:
         raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
     if nightly and len(raw) > NIGHTLY_RESPONSE_MAX_BYTES:
-        raise ValueError("open-cfps response exceeds the nightly size limit")
+        raise ResponseTooLarge("open-cfps response exceeds the nightly size limit")
     payload = json.loads(raw.decode("utf-8"))
     if not isinstance(payload, list):
         raise ValueError(f"open-cfps response was {type(payload).__name__}, expected a JSON array")
@@ -179,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = os.environ.get("SESSIONIZE_SPEAKER_KEY")
     if not api_key:
-        sys.stderr.write("discover-open-cfps: SESSIONIZE_SPEAKER_KEY is unset\n")
+        print(SPEAKER_KEY_MISSING, file=sys.stderr)
         return 1
     base = os.environ.get("SESSIONIZE_API_BASE") or DEFAULT_API_BASE
 
@@ -194,8 +207,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         events = fetch_open_cfps(base, api_key, nightly=args.defer_state_filter)
     except (
-        urllib.error.URLError,
         OSError,
+        HTTPException,
         UnicodeDecodeError,
         ValueError,
         json.JSONDecodeError,
@@ -203,9 +216,17 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         # UnicodeDecodeError (a ValueError subclass) named explicitly: a
         # non-UTF-8 body exits 1 with this diagnostic, never a stack trace.
-        sys.stderr.write(
-            f"discover-open-cfps: open-cfps fetch failed: {type(exc).__name__}: {exc}\n"
-        )
+        if not args.defer_state_filter:
+            diagnostic = f"discover-open-cfps: open-cfps fetch failed: {type(exc).__name__}: {exc}"
+        elif isinstance(exc, urllib.error.HTTPError):
+            diagnostic = SPEAKER_HTTP_FAILURE
+        elif isinstance(exc, (OSError, HTTPException)):
+            diagnostic = SPEAKER_TRANSPORT_FAILURE
+        elif isinstance(exc, ResponseTooLarge):
+            diagnostic = SPEAKER_OVERSIZE
+        else:
+            diagnostic = SPEAKER_INVALID_RESPONSE
+        print(diagnostic, file=sys.stderr)
         return 1
 
     print(json.dumps(build_candidates(events, existing)))

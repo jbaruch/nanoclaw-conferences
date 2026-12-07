@@ -5,16 +5,21 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
-from datetime import UTC, datetime
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from shutil import copyfile
 
 import pytest
+from discovery_handoff import MAX_OUTPUT_BYTES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT_REL = "skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py"
+LEGACY = "skills/nightly-cfp-sync/scripts/precheck-nightly-cfp-sync.py"
+SCRIPT_REL = "skills/check-cfps/scripts/precheck-nightly-cfp-sync.py"
+NOW = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -34,7 +39,7 @@ def precheck():
 
 def test_decide_wakes_when_cursor_absent(precheck, tmp_path):
     cursor = tmp_path / "missing.json"
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "no_cursor"
@@ -43,7 +48,7 @@ def test_decide_wakes_when_cursor_absent(precheck, tmp_path):
 def test_decide_no_wake_within_cadence(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": "2026-05-01T03:00:00Z"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is False
     assert result["data"]["reason"] == "within_cadence"
@@ -52,7 +57,7 @@ def test_decide_no_wake_within_cadence(precheck, tmp_path):
 def test_decide_wakes_when_cadence_elapsed(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": "2026-04-28T03:00:00Z"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cadence_elapsed"
@@ -66,7 +71,7 @@ def test_decide_wakes_at_three_day_near_miss(precheck, tmp_path):
     # regressing back to an exact multiple of the daily cron interval.
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": "2026-04-29T03:12:00Z"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cadence_elapsed"
@@ -74,8 +79,10 @@ def test_decide_wakes_at_three_day_near_miss(precheck, tmp_path):
 
 def test_decide_wakes_on_future_timestamp(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
-    cursor.write_text(json.dumps({"schema_version": 1, "last_run": "2030-01-01T00:00:00Z"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    cursor.write_text(
+        json.dumps({"schema_version": 1, "last_run": (NOW + timedelta(days=1)).isoformat()})
+    )
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cursor_future"
@@ -84,7 +91,7 @@ def test_decide_wakes_on_future_timestamp(precheck, tmp_path):
 def test_decide_wakes_on_unparseable_iso(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": "garbage"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cursor_unparseable"
@@ -93,7 +100,7 @@ def test_decide_wakes_on_unparseable_iso(precheck, tmp_path):
 def test_decide_wakes_on_unsupported_schema(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
     cursor.write_text(json.dumps({"schema_version": 99, "last_run": "2026-05-01T03:00:00Z"}))
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cursor_error"
@@ -102,7 +109,7 @@ def test_decide_wakes_on_unsupported_schema(precheck, tmp_path):
 def test_decide_wakes_on_malformed_json(precheck, tmp_path):
     cursor = tmp_path / "cursor.json"
     cursor.write_text("{not valid")
-    now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+    now = NOW
     result = precheck.decide(now, cursor)
     assert result["wake_agent"] is True
     assert result["data"]["reason"] == "cursor_error"
@@ -115,7 +122,7 @@ def test_decide_cursor_permission_denied_fails_open(precheck, tmp_path):
     cursor.write_text(json.dumps({"schema_version": 1, "last_run": "2026-05-01T03:00:00Z"}))
     os.chmod(locked_dir, 0o000)
     try:
-        now = datetime(2026, 5, 2, 3, 0, tzinfo=UTC)
+        now = NOW
         result = precheck.decide(now, cursor)
         assert result["wake_agent"] is True
         assert result["data"]["reason"] == "cursor_error"
@@ -123,19 +130,12 @@ def test_decide_cursor_permission_denied_fails_open(precheck, tmp_path):
         os.chmod(locked_dir, 0o700)
 
 
-def test_main_emits_json_and_exits_zero_within_cap(tmp_path):
+def test_main_emits_json_and_exits_zero_within_cap(precheck, tmp_path, monkeypatch, capsys):
     cursor = tmp_path / "cursor.json"
-    cursor.write_text(json.dumps({"schema_version": 1, "last_run": datetime.now(UTC).isoformat()}))
-    env = {**os.environ, "NIGHTLY_CFP_SYNC_CURSOR": str(cursor)}
-    proc = subprocess.run(
-        ["python3", str(REPO_ROOT / SCRIPT_REL)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        env=env,
-    )
-    assert proc.returncode == 0
-    payload = json.loads(proc.stdout)
+    cursor.write_text(json.dumps({"schema_version": 1, "last_run": NOW.isoformat()}))
+    monkeypatch.setenv("NIGHTLY_CFP_SYNC_CURSOR", str(cursor))
+    assert precheck.main([], now=NOW) == 0
+    payload = json.loads(capsys.readouterr().out)
     assert payload["wake_agent"] is False
     assert payload["data"]["reason"] == "within_cadence"
     assert "discovery" not in payload["data"]
@@ -151,27 +151,76 @@ def test_main_fails_open_on_unexpected_error(precheck, monkeypatch, capsys):
         raise RuntimeError("unexpected")
 
     monkeypatch.setattr(precheck, "decide", _boom)
-    code = precheck.main([])
+    code = precheck.main([], now=NOW)
     captured = capsys.readouterr()
     payload = json.loads(captured.out)
     assert code == 0
     assert payload["wake_agent"] is True
     assert payload["data"]["reason"] == "precheck_error"
-    assert "RuntimeError: unexpected" in payload["data"]["error"]
+    assert "RuntimeError" in payload["data"]["error"]
+    assert "unexpected" not in payload["data"]["error"]
 
 
 @pytest.fixture
 def staged_discovery(tmp_path):
     # Exercise the subprocess boundary in a clone with only local stub providers.
-    skills = tmp_path / "skills"
-    nightly = tmp_path / SCRIPT_REL
+    nightly = tmp_path / LEGACY
     nightly.parent.mkdir(parents=True)
-    copyfile(REPO_ROOT / SCRIPT_REL, nightly)
-    scripts = skills / "check-cfps" / "scripts"
+    copyfile(REPO_ROOT / LEGACY, nightly)
+    scripts = (tmp_path / SCRIPT_REL).parent
     scripts.mkdir(parents=True)
-    for script in ("scheduled-discovery.py", "discovery_handoff.py"):
-        copyfile(REPO_ROOT / "skills/check-cfps/scripts" / script, scripts / script)
+    # Freeze the process clock at the staged entry without adding a public CLI flag.
+    (scripts / Path(SCRIPT_REL).name).write_text(
+        "import sys\n"
+        "from datetime import datetime\n"
+        "from precheck_impl import main\n"
+        f"raise SystemExit(main(now=datetime.fromisoformat({NOW.isoformat()!r})))\n"
+    )
+    copyfile(REPO_ROOT / SCRIPT_REL, scripts / "precheck_impl.py")
+    copyfile(
+        REPO_ROOT / scripts.relative_to(tmp_path) / "discovery_handoff.py",
+        scripts / "discovery_handoff.py",
+    )
     return nightly, scripts
+
+
+@pytest.mark.parametrize(
+    ("age_offset", "wake", "reason"),
+    [(-1, False, "within_cadence"), (0, True, "cadence_elapsed")],
+)
+def test_registered_cadence_cap_matches_delegated_guard(
+    staged_discovery, tmp_path, age_offset, wake, reason
+):
+    nightly, scripts = staged_discovery
+    frontmatter = (REPO_ROOT / LEGACY).parents[1].joinpath("SKILL.md").read_text().split("---")[1]
+    assert f'script: "scripts/{nightly.name}"' in frontmatter.splitlines()
+    # The registry scans the declared script's source, not imported modules.
+    cap = re.search(r"^CADENCE\s*=\s*timedelta\(hours=(\d+)\)", nightly.read_text(), re.M)
+    assert cap is not None
+    hours = int(cap[1])
+    assert hours == 60
+
+    (scripts / "discover-open-cfps.py").write_text("""print('{"candidates": []}')""")
+    (scripts / "check-cfps-fetch.py").write_text("""print('{"cfps": [], "feed_failure": false}')""")
+    cursor = tmp_path / "cursor.json"
+    last_run = NOW - timedelta(hours=hours, seconds=age_offset)
+    cursor.write_text(json.dumps({"schema_version": 1, "last_run": last_run.isoformat()}))
+    run = subprocess.run(
+        [sys.executable, str(nightly)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+        env={**os.environ, "NIGHTLY_CFP_SYNC_CURSOR": str(cursor)},
+    )
+    payload = json.loads(run.stdout)
+    assert payload["wake_agent"] is wake
+    assert payload["data"]["reason"] == reason
+    assert payload["data"]["cadence_hours"] == hours
+    if wake:
+        assert payload["data"]["discovery"]["status"] == "ready"
+    else:
+        assert "discovery" not in payload["data"]
 
 
 @pytest.mark.parametrize(
@@ -183,9 +232,14 @@ def staged_discovery(tmp_path):
             "ready",
             None,
         ),
-        ('raise SystemExit("private provider diagnostic")', "", "failed", "Sessionize discovery"),
+        ('raise SystemExit("private provider diagnostic")', "", "failed", "exit 1"),
         ('print("not JSON")', "", "failed", "Sessionize discovery"),
-        ('print("x" * (1024 * 1024 + 1))', "", "failed", "Sessionize discovery output exceeds"),
+        (
+            f'print("x" * {MAX_OUTPUT_BYTES + 1})',
+            "",
+            "failed",
+            "Sessionize discovery output exceeds",
+        ),
         (
             "print('{\"candidates\": []}')",
             'print(\'{"cfps": [], "feed_failure": true}\')',
@@ -205,7 +259,7 @@ def test_due_precheck_hands_off_stubbed_discovery(
     original = '{"schema_version": 1, "last_run": "2020-01-01T00:00:00Z"}'
     cursor.write_text(original)
     proc = subprocess.run(
-        ["python3", str(nightly)],
+        [sys.executable, str(nightly)],
         capture_output=True,
         text=True,
         check=True,
@@ -215,7 +269,7 @@ def test_due_precheck_hands_off_stubbed_discovery(
     payload = json.loads(proc.stdout)
     assert payload["wake_agent"] is True
     assert payload["data"]["reason"] == "cadence_elapsed"
-    assert datetime.fromisoformat(payload["data"]["run_start"]).tzinfo == UTC
+    assert datetime.fromisoformat(payload["data"]["run_start"]) == NOW
     discovery = payload["data"]["discovery"]
     assert discovery["status"] == status
     if diagnostic is not None:
@@ -236,29 +290,33 @@ def test_slow_feed_does_not_discard_healthy_nightly_result(staged_discovery, slo
         """print('{"candidates": [{"slug": "speaker-fixture"}]}')"""
     )
     (scripts / "check-cfps-fetch.py").write_text(
-        f"slow = {slow!r}\n"
+        f"slow = {slow!r}\nFIXED_NOW = {NOW.isoformat()!r}\n"
         """
 import io
 import json
 import urllib.request
-from datetime import UTC, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from threading import Event
 
 attempts = Path(__file__).with_suffix(".calls")
-deadline_ms = int(datetime(2099, 1, 1, tzinfo=UTC).timestamp() * 1000)
+now = datetime.fromisoformat(FIXED_NOW)
+deadline = now + timedelta(days=7)
+conf_date = now + timedelta(days=14)
+deadline_ms = int(deadline.timestamp() * 1000)
+conf_ms = int(conf_date.timestamp() * 1000)
 feeds = {
     "https://developers.events/all-cfps.json": ("a", {
         "untilDate": deadline_ms,
         "link": "https://example.test/a",
-        "conf": {"name": "Source A Conf", "location": "London, UK", "date": [deadline_ms]},
+        "conf": {"name": "Source A Conf", "location": "London, UK", "date": [conf_ms]},
     }),
     "https://javaconferences.org/conferences.json": ("b", {
         "name": "Source B Conf",
         "locationName": "Madrid, Spain",
-        "date": "2099-02-01",
-        "cfpEndDate": "2099-01-01",
+        "date": conf_date.date().isoformat(),
+        "cfpEndDate": deadline.date().isoformat(),
         "cfpLink": "https://example.test/b",
     }),
 }
@@ -277,12 +335,22 @@ def urlopen(url, *, timeout):
 
 urllib.request.urlopen = urlopen
 main = run_path(str(Path(__file__).with_name("real-fetch.py")))["main"]
-main.__globals__["NIGHTLY_FEEDS_TIMEOUT"] = 1
+class FixedDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return now.astimezone(tz)
+
+class FixedDate(date):
+    @classmethod
+    def today(cls):
+        return now.date()
+
+main.__globals__.update(datetime=FixedDatetime, date=FixedDate, NIGHTLY_FEEDS_TIMEOUT=1)
 raise SystemExit(main())
 """
     )
     run = subprocess.run(
-        ["python3", str(nightly), "--manual"],
+        [sys.executable, str(nightly), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -294,7 +362,8 @@ raise SystemExit(main())
     assert payload["wake_agent"] is True
     discovery = payload["data"]["discovery"]
     if slow == "ab":
-        assert discovery == {"status": "failed", "error": "All CFP feeds failed"}
+        assert discovery["status"] == "failed"
+        assert "All CFP feeds failed" in discovery["error"]
         return
 
     assert discovery["status"] == "ready"
@@ -315,24 +384,12 @@ raise SystemExit(main())
 
 
 @pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999"])
-@pytest.mark.parametrize(
-    ("child", "diagnostic"),
-    [
-        ("discover-open-cfps.py", "Sessionize discovery failed"),
-        ("scheduled-discovery.py", "Discovery handoff failed"),
-    ],
-)
-def test_non_finite_discovery_wakes_with_strict_json(staged_discovery, child, number, diagnostic):
+def test_non_finite_discovery_wakes_with_strict_json(staged_discovery, number):
     nightly, scripts = staged_discovery
     candidate = f'{{"candidates":[{{"slug":"fixture","name":{number}}}]}}'
-    if child == "scheduled-discovery.py":
-        candidate = (
-            '{"wake_agent":true,"data":{"status":"ready",'
-            '"fetch":{"cfps":[],"feed_failure":false},' + candidate[1:] + "}"
-        )
-    (scripts / child).write_text(f"print({candidate!r})")
+    (scripts / "discover-open-cfps.py").write_text(f"print({candidate!r})")
     run = subprocess.run(
-        ["python3", str(nightly), "--manual"],
+        [sys.executable, str(nightly), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -346,7 +403,7 @@ def test_non_finite_discovery_wakes_with_strict_json(staged_discovery, child, nu
     discovery = payload["data"]["discovery"]
     assert set(discovery) == {"status", "error"}
     assert discovery["status"] == "failed"
-    assert diagnostic in discovery["error"]
+    assert "Sessionize discovery returned an invalid handoff" in discovery["error"]
     assert number not in run.stdout
 
 
@@ -355,7 +412,8 @@ def test_bounded_child_reader_times_out_even_with_stdout_open(staged_discovery):
     read_child_json = run_path(str(scripts / "discovery_handoff.py"))["read_child_json"]
     with pytest.raises(subprocess.TimeoutExpired):
         read_child_json(
-            ["python3", "-c", "print('{}', flush=True); __import__('time').sleep(10)"], timeout=0.2
+            [sys.executable, "-c", "print('{}', flush=True); __import__('time').sleep(10)"],
+            timeout=0.2,
         )
 
 
@@ -364,9 +422,9 @@ def test_manual_precheck_bypasses_cap(staged_discovery, tmp_path):
     (scripts / "discover-open-cfps.py").write_text("""print('{"candidates": []}')""")
     (scripts / "check-cfps-fetch.py").write_text("""print('{"cfps": [], "feed_failure": false}')""")
     cursor = tmp_path / "cursor.json"
-    cursor.write_text(json.dumps({"schema_version": 1, "last_run": datetime.now(UTC).isoformat()}))
+    cursor.write_text(json.dumps({"schema_version": 1, "last_run": NOW.isoformat()}))
     run = subprocess.run(
-        ["python3", str(nightly), "--manual"],
+        [sys.executable, str(nightly), "--manual"],
         capture_output=True,
         text=True,
         check=True,
@@ -398,7 +456,7 @@ def test_due_oversize_discovery_is_a_parseable_failure(staged_discovery, tmp_pat
     original = '{"schema_version":1,"last_run":"2020-01-01T00:00:00Z"}'
     cursor.write_text(original)
     run = subprocess.run(
-        ["python3", str(nightly)],
+        [sys.executable, str(nightly)],
         capture_output=True,
         text=True,
         check=True,
@@ -406,8 +464,8 @@ def test_due_oversize_discovery_is_a_parseable_failure(staged_discovery, tmp_pat
         env={**os.environ, "NIGHTLY_CFP_SYNC_CURSOR": str(cursor)},
     )
     assert run.stderr == ""
-    assert len(run.stdout) < 1024 * 1024
-    payload = json.loads(run.stdout[-(1024 * 1024) :])
+    assert len(run.stdout) < MAX_OUTPUT_BYTES
+    payload = json.loads(run.stdout)
     assert payload["wake_agent"] is True
     assert payload["data"]["reason"] == "cadence_elapsed"
     assert payload["data"]["run_start"]
@@ -425,11 +483,9 @@ def test_precheck_accepts_exact_limit_including_newline(precheck):
         "data": {"reason": "manual", "discovery": {"status": "ready", "message": ""}},
     }
     discovery = payload["data"]["discovery"]
-    discovery["message"] = "x" * (
-        precheck.SCRIPT_MAX_OUTPUT_CHARS - len(precheck.serialize_wake(payload))
-    )
+    discovery["message"] = "x" * (precheck.MAX_OUTPUT_BYTES - len(precheck.serialize_wake(payload)))
     ready = precheck.serialize_wake(payload)
-    assert len(ready) == precheck.SCRIPT_MAX_OUTPUT_CHARS
+    assert len(ready) == precheck.MAX_OUTPUT_BYTES
     assert json.loads(ready) == payload
 
     discovery["message"] += "x"
@@ -449,8 +505,92 @@ def test_precheck_bad_handoff_wakes_for_failure(precheck, tmp_path, monkeypatch,
             raise outcome
         return outcome
 
-    monkeypatch.setattr(precheck, "run_path", lambda _path: {"read_child_json": run})
+    monkeypatch.setattr(precheck, "read_child_json", run)
     result = precheck.compose(datetime(2026, 5, 2, tzinfo=UTC), tmp_path / "missing")
     assert result["wake_agent"] is True
     assert result["data"]["discovery"]["status"] == "failed"
-    assert "Discovery handoff failed" in result["data"]["discovery"]["error"]
+    assert result["data"]["discovery"]["error"].startswith("Sessionize discovery")
+
+
+def test_missing_staged_precheck_preserves_failure_wake(staged_discovery):
+    nightly, scripts = staged_discovery
+    (scripts / Path(SCRIPT_REL).name).unlink()
+    run = subprocess.run(
+        [sys.executable, str(nightly)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    payload = json.loads(run.stdout)
+    assert payload["wake_agent"] is True
+    assert payload["data"]["reason"] == "precheck_error"
+    assert "Check the skill installation" in payload["data"]["error"]
+
+
+def test_provider_failure_retains_safe_diagnostic_and_exit(staged_discovery, monkeypatch):
+    nightly, scripts = staged_discovery
+    copyfile(
+        REPO_ROOT / "skills/check-cfps/scripts/discover-open-cfps.py",
+        scripts / "discover-open-cfps.py",
+    )
+    monkeypatch.delenv("SESSIONIZE_SPEAKER_KEY", raising=False)
+    run = subprocess.run(
+        [sys.executable, str(nightly), "--manual"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    error = json.loads(run.stdout)["data"]["discovery"]["error"]
+    assert "exit 1" in error
+    assert "SESSIONIZE_SPEAKER_KEY is unset" in error
+    assert "Restore the speaker key" in error
+    assert not run.stderr
+
+
+def test_stderr_flood_is_drained_and_redacted(staged_discovery):
+    nightly, scripts = staged_discovery
+    (scripts / "discover-open-cfps.py").write_text(
+        "import sys\n"
+        "sys.stderr.write('PRIVATE https://fixture.test/?token=fake\\n' * 50000)\n"
+        "raise SystemExit(17)\n"
+    )
+    run = subprocess.run(
+        [sys.executable, str(nightly), "--manual"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    error = json.loads(run.stdout)["data"]["discovery"]["error"]
+    assert "exit 17" in error
+    assert "exceeded the capture limit" in error
+    assert "PRIVATE" not in run.stdout
+    assert not run.stderr
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, SystemExit])
+def test_child_reader_reaps_child_and_propagates_interrupt(monkeypatch, interrupt):
+    import discovery_handoff
+
+    processes = []
+    popen = subprocess.Popen
+
+    def launch(*args, **kwargs):
+        child = popen(*args, **kwargs)
+        processes.append(child)
+        return child
+
+    def stop(*_args):
+        raise interrupt()
+
+    selector_type = discovery_handoff.selectors.DefaultSelector
+    monkeypatch.setattr(selector_type, "select", stop)
+    monkeypatch.setattr(discovery_handoff.subprocess, "Popen", launch)
+    with pytest.raises(interrupt):
+        discovery_handoff.read_child_json(
+            [sys.executable, "-c", "from threading import Event; Event().wait()"],
+            timeout=10,
+        )
+    assert processes[0].wait(timeout=1) < 0

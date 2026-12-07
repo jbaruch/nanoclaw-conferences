@@ -4,20 +4,19 @@ The check-cfps run is heavy — full-cohort Sessionize verification across every
 
 ## Why a cadence cap
 
-CFP deadlines move on a multi-day horizon, so refreshing `cfp-state.json` periodically rather than daily keeps it current without paying the verification cost every day. The precheck enforces this with a filesystem cursor at `/workspace/group/state/nightly-cfp-sync-cursor.json`. The cap value and the wake/skip predicate are the precheck script's contract (`SKILL.md` names the script, whose `CADENCE` comment is the source for the exact value and the reasoning behind it).
+CFP deadlines move on a multi-day horizon, so refreshing `cfp-state.json` periodically rather than daily keeps it current without paying the verification cost every day. The precheck enforces this with a filesystem cursor at `/workspace/group/state/nightly-cfp-sync-cursor.json`. See `skills/check-cfps/scripts/precheck-nightly-cfp-sync.py` and its `CADENCE` constant for the wake/skip contract.
 
-On a due fire the precheck runs the check-cfps discovery entry point. It
-hands the read-only results to the existing scheduled workflow in
-`/tmp/task-precheck.json`. Nightly discovery caps each HTTP response at 4 MiB
-and each child stdout at 1 MiB, discards child stderr, and rejects non-finite
-JSON in the handoff. It preserves the per-feed health policy if only one of
-the two public feeds fails. Discovery failures and handoffs that exceed the
-runner's stdout limit wake the agent with an explicit failure, not to retry
-or stamp success. The wrapper reconciles submissions, then a local-only
-filter reads the updated CFP state and current travel schedule, then
-deduplicates the retained feed rows. Discovery precheck reads neither file.
-The agent retains model-based judgment, verification, and the existing state
-writers.
+The existing cadence entry point delegates to the precheck shipped alongside
+`check-cfps`. On a due fire the precheck hands read-only discovery results
+to the scheduled owner workflow in `/tmp/task-precheck.json`. An oversized,
+invalid, or failed discovery returns an explicit failure wake with a safe
+diagnostic. The limits are defined in
+`skills/check-cfps/scripts/discovery_handoff.py`. A healthy feed remains usable
+when the other fails. The owner workflow reconciles submissions before applying
+local CFP-state and travel filters. The precheck neither reads those files nor
+writes state. Verification and the success cursor remain with the existing
+owner workflow. The co-located precheck does not register a second cadence.
+
 
 ## Run ordering vs travel-schedule
 

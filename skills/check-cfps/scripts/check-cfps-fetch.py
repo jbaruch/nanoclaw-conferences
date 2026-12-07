@@ -75,8 +75,11 @@ import sys
 import urllib.request
 from concurrent.futures import Future, wait
 from datetime import UTC, date, datetime
+from http.client import HTTPException
 from pathlib import Path
 from threading import Thread
+
+from discovery_handoff import NIGHTLY_RESPONSE_MAX_BYTES
 
 
 def parse_flexible_date(s: str) -> date | None:
@@ -147,7 +150,6 @@ def make_slug(name: str, conf_date: str = "", deadline: str = "") -> str:
 
 SOURCE_A_NAME = "developers.events"
 SOURCE_B_NAME = "javaconferences.org"
-NIGHTLY_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 # Leave time to merge and emit the report within the 40-second fetch stage.
 NIGHTLY_FEEDS_TIMEOUT = 30
 
@@ -228,8 +230,9 @@ def fetch_developers_events(warnings: list, *, nightly: bool = False) -> tuple[l
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
             raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
-    except Exception as e:
-        warnings.append(f"Source A ({SOURCE_A_NAME}) unreachable: {e}")
+    except (OSError, HTTPException) as e:
+        detail = type(e).__name__ if nightly else str(e)
+        warnings.append(f"Source A ({SOURCE_A_NAME}) unreachable: {detail}")
         return [], _health("unreachable")
 
     # Parsing is separate from fetching: a response that arrived but is not
@@ -248,7 +251,8 @@ def fetch_developers_events(warnings: list, *, nightly: bool = False) -> tuple[l
         # `JSONDecodeError` (its subclass) and the digit-limit error a
         # 5,000-digit integer literal raises. `RecursionError` is not a
         # `ValueError`, so an absurdly nested document needs naming too.
-        warnings.append(f"Source A ({SOURCE_A_NAME}): response is not valid JSON: {e}")
+        detail = type(e).__name__ if nightly else str(e)
+        warnings.append(f"Source A ({SOURCE_A_NAME}): response is not valid JSON: {detail}")
         return [], _health("malformed_feed")
 
     if not isinstance(data, list):
@@ -363,8 +367,9 @@ def fetch_javaconferences(warnings: list, *, nightly: bool = False) -> tuple[lis
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
             raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
-    except Exception as e:
-        warnings.append(f"Source B ({SOURCE_B_NAME}) unreachable: {e}")
+    except (OSError, HTTPException) as e:
+        detail = type(e).__name__ if nightly else str(e)
+        warnings.append(f"Source B ({SOURCE_B_NAME}) unreachable: {detail}")
         return [], _health("unreachable")
 
     # Parsing is separate from fetching: a response that arrived but is not
@@ -383,7 +388,8 @@ def fetch_javaconferences(warnings: list, *, nightly: bool = False) -> tuple[lis
         # `JSONDecodeError` (its subclass) and the digit-limit error a
         # 5,000-digit integer literal raises. `RecursionError` is not a
         # `ValueError`, so an absurdly nested document needs naming too.
-        warnings.append(f"Source B ({SOURCE_B_NAME}): response is not valid JSON: {e}")
+        detail = type(e).__name__ if nightly else str(e)
+        warnings.append(f"Source B ({SOURCE_B_NAME}): response is not valid JSON: {detail}")
         return [], _health("malformed_feed")
 
     if not isinstance(data, list):
@@ -701,10 +707,12 @@ def fetch_nightly_sources(warnings: list) -> tuple[tuple[list, dict], tuple[list
             source_warnings = []
             try:
                 rows, health = fetch(source_warnings, nightly=True)
-            except BaseException as exc:
-                result.set_exception(exc)
-            else:
                 result.set_result((rows, health, source_warnings))
+            finally:
+                # If a worker raises, leave its exception uncaught and mark
+                # that worker done so it cannot masquerade as a stalled feed.
+                if not result.done():
+                    result.set_exception(RuntimeError("nightly feed worker aborted"))
 
         # urllib's socket timeout is not a wall-clock deadline. A stuck read
         # must not delay either the other source or this short-lived CLI's exit.
