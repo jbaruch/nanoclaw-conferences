@@ -35,25 +35,41 @@ continue checking other leads. Proceed immediately to Step 3.
 If the caller did not ask for tracking, proceed to Step 4 without asking for
 a path. If tracking was requested but no dedicated local SQLite path was
 supplied, ask for one without delaying the public report. Otherwise, run the
-[tracking helper](scripts/track-cfps.py) with the JSON array on stdin:
-`python3 <skill-directory>/scripts/track-cfps.py --state <caller-path>`.
-Do not use the Tessl state file or any account data.
+[tracking helper](scripts/track-cfps.py). Set `SKILL_ROOT` to the absolute
+parent of the loaded ACR skill file. Use its host-provided path, or resolve
+`acr/skills/check-cfps/SKILL.md` against the known package checkout root in
+source or the consumer project root after ACR rebases the path at install.
+Do not search by skill name, assume the working directory is the skill root,
+or fall back to Tessl's `check-cfps`. If the path cannot be resolved, report
+that tracking is unavailable and proceed to Step 4.
 
-Each observation has exactly `event` (include edition), `official_url`,
-`status` (`open` or `closed`), `deadline`, `timezone`, and `verified_on`
-(the date of the live check, YYYY-MM-DD). Use JSON null for an unstated
-deadline or time zone. Send only live-confirmed observations from Step 2.
+Run with the caller's path in `STATE_PATH` (relative paths resolve from the
+invocation's working directory) and the JSON array on stdin.
 
-Tracking distinguishes editions even when they reuse an official URL. For
-updates, keep the same edition-qualified event name and official URL. The
-tracker ignores event-name case and whitespace differences, URL host case,
-and URL fragments when matching.
+```sh
+python3 "$SKILL_ROOT/scripts/track-cfps.py" --state "$STATE_PATH"
+```
+
+Each observation has exactly `event` (include edition), `official_url`
+(public HTTP(S) without credentials), `status` (`open` or `closed`),
+`deadline`, `timezone`, and `verified_on` (the date of the live check,
+YYYY-MM-DD). Use JSON null for an unstated deadline or time zone. Send only
+live-confirmed observations from Step 2. For updates, keep the same
+edition-qualified event name and official URL.
+
+Exit `0` prints one JSON object on stdout with integer `written` and
+`skipped_older` counts. Exit `1` reports input or write failure on stderr
+with no result on stdout. Invalid command-line usage exits `2` with a usage
+error on stderr. A nonempty valid batch can create or update the caller's
+SQLite file in one transaction and can create SQLite journal files. The helper
+does not create directories, access the network, or touch Tessl state. An
+empty batch does not open the database. See the [tracking state contract](references/tracking-state.md).
 
 Do not write unverified leads, infer closure from disappearance, or delete
 old rows. For a confirmed closure, use the same event and official URL as
-the tracked entry when that pairing can be verified. On write failure,
-report it and continue to Step 4. A successful write reports written and skipped-older
-counts. A lookup-only run never touches local state.
+the tracked entry when that pairing can be verified. On tracking failure,
+report the diagnostic and continue to Step 4. A lookup-only run never touches
+local state.
 
 ## Step 4 — Report Results
 

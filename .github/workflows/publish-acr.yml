@@ -25,6 +25,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: jbaruch/agentic-context-registry
+          # Renovate does not track this checkout ref. Review quarterly and on
+          # security advisories. In a separate PR, pin a reviewed upstream SHA,
+          # build ./cmd/acr and validate this package without publishing.
           ref: 7ddd0254d2cb9a1e1a3c0558a7409f677e9d7ef4
           # Keep publisher sources Git-ignored so the release checkout stays clean.
           path: build/acr

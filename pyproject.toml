@@ -3,14 +3,9 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]
-# Cover both shipped Python (skills/) and test code (tests/) per
-# `jbaruch/coding-policy: code-formatting` — every Python file the
-# plugin actually ships goes through lint + format check, not just
-# tests. The scaffold's one shipped script lives under
-# skills/flight-assist/scripts/; new skill scripts inherit coverage
-# automatically.
-src = ["tests", "skills"]
-include = ["tests/**/*.py", "skills/**/*.py"]
+# Check both shipped skill trees (Tessl and ACR) and the test suite.
+src = ["tests", "skills", "acr"]
+include = ["tests/**/*.py", "skills/**/*.py", "acr/**/*.py"]
 line-length = 100
 
 [tool.ruff.lint]

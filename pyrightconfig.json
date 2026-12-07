@@ -1,5 +1,5 @@
 {
-  "include": ["skills", "tests"],
+  "include": ["skills", "acr", "tests"],
   "exclude": ["**/__pycache__", "**/.venv*", "**/node_modules"],
   "pythonVersion": "3.11",
   "typeCheckingMode": "basic",

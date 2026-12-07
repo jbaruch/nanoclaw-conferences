@@ -6,7 +6,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ACR_SKILL = Path("acr/skills/check-cfps")
-ACR_FILES = {"SKILL.md", "references/public-sources.md", "scripts/track-cfps.py"}
+ACR_FILES = {
+    "SKILL.md",
+    "references/public-sources.md",
+    "references/tracking-state.md",
+    "scripts/track-cfps.py",
+}
 
 
 def test_acr_selects_only_the_standalone_skill():
