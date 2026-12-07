@@ -1,8 +1,9 @@
 """Every script command path in this plugin's skills resolves to a co-shipped
 script.
 
-CFP lookup commands use the loaded skill's root. The Tessl-only cadence
-wrapper retains its published mount. Both must point to co-shipped files.
+NanoClaw mounts each skill at `/home/node/.claude/skills/tessl__<skill>/`;
+a command block naming `.../tessl__<skill>/scripts/<file>` must point at
+`skills/<skill>/scripts/<file>` here, for a skill this plugin ships.
 """
 
 from __future__ import annotations
@@ -14,18 +15,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ROOT_SKILLS = {
-    "${CFP_SKILL_ROOT}": "check-cfps",
-    "/home/node/.claude/skills/tessl__nightly-cfp-sync": "nightly-cfp-sync",
-}
-MOUNT = re.compile(
-    rf"(?P<root>{'|'.join(map(re.escape, ROOT_SKILLS))})/"
-    r"(?P<kind>scripts|references)/(?P<file>[A-Za-z0-9._-]+)"
+MOUNT = re.compile(r"/home/node/\.claude/skills/([^\s`'\")/]+)(/[^\s`'\")]*)?")
+COMMAND = re.compile(
+    r"^tessl__(?P<skill>[a-z0-9-]+)/(?P<kind>scripts|references)/(?P<file>[A-Za-z0-9._-]+)$"
 )
 INTERPRETERS = frozenset({"python", "python3", "bash", "sh", "node"})
 SCRIPT_SUFFIXES = (".py", ".sh", ".mjs", ".js")
 FENCE = re.compile(r"^\s*```")
 INLINE = re.compile(r"`([^`\n]+)`")
+DECLARED = re.compile(r"^/home/node/\.claude/skills/tessl__[a-z0-9-]+/scripts/[A-Za-z0-9._-]+$")
 
 
 def _authored_scope() -> list[Path]:
@@ -44,7 +42,7 @@ def _mount_paths() -> list[tuple[Path, str]]:
     found = []
     for path in _authored_scope():
         for match in MOUNT.finditer(path.read_text(encoding="utf-8")):
-            found.append((path, match.group()))
+            found.append((path, match.group(1) + (match.group(2) or "")))
     return found
 
 
@@ -57,14 +55,14 @@ def test_every_mount_path_names_a_shipped_skill_script_or_explicit_reference():
     manifest = json.loads((REPO_ROOT / ".tessl-plugin" / "plugin.json").read_text(encoding="utf-8"))
     shipped = {Path(s).name for s in manifest["skills"]}
     for source, tail in _mount_paths():
-        command = MOUNT.fullmatch(tail)
+        command = COMMAND.match(tail)
         assert command, (
             f"{source.relative_to(REPO_ROOT)}: {tail} is not a declared native script or reference"
         )
-        skill = ROOT_SKILLS[command["root"]]
-        assert skill in shipped
-        assert source.is_relative_to(REPO_ROOT / "skills" / skill)
-        target = REPO_ROOT / "skills" / skill / command["kind"] / command["file"]
+        assert command["skill"] in shipped, (
+            f"{source.relative_to(REPO_ROOT)}: {command['skill']} is not shipped"
+        )
+        target = REPO_ROOT / "skills" / command["skill"] / command["kind"] / command["file"]
         if command["kind"] == "references":
             assert target.suffix == ".md"
             assert target.relative_to(REPO_ROOT).as_posix() in source.read_text(encoding="utf-8")
@@ -123,10 +121,12 @@ def test_the_invocation_scan_finds_the_commands():
 
 
 def test_every_script_invocation_uses_the_declared_mount_root():
+    """NanoClaw mounts no other root: a `.tessl/plugins/...`, a repo-relative
+    `skills/...`, an abbreviated `.../`, or a `$HOME` path all fail here."""
     for source, script in _invocations():
-        command = MOUNT.fullmatch(script)
-        assert command and command["kind"] == "scripts", (
-            f"{source.relative_to(REPO_ROOT)}: unknown installed script root in {script}"
+        assert DECLARED.match(script), (
+            f"{source.relative_to(REPO_ROOT)}: `{script}` is not "
+            "/home/node/.claude/skills/tessl__<skill>/scripts/<file>"
         )
 
 
@@ -146,18 +146,17 @@ def test_the_invocation_check_rejects_other_roots():
     ):
         scripts = list(_invoked(line))
         assert scripts, line
-        assert not all(MOUNT.fullmatch(s) for s in scripts), line
+        assert not all(DECLARED.match(s) for s in scripts), line
 
 
 def test_the_invocation_check_accepts_the_declared_root_however_quoted():
     for line in (
-        'python3 "${CFP_SKILL_ROOT}/scripts/run-state.py" sweep',
-        'python3 -I "${CFP_SKILL_ROOT}/scripts/geo-gate.py"',
-        "echo '[]' | python3 '${CFP_SKILL_ROOT}/scripts/geo-gate.py'",
-        "python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/stamp-cursor.py",
+        "python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py sweep",
+        'python3 -I "/home/node/.claude/skills/tessl__check-cfps/scripts/geo-gate.py"',
+        "echo '[]' | python3 '/home/node/.claude/skills/tessl__check-cfps/scripts/geo-gate.py'",
     ):
         scripts = list(_invoked(line))
-        assert scripts and all(MOUNT.fullmatch(s) for s in scripts), line
+        assert scripts and all(DECLARED.match(s) for s in scripts), line
 
 
 def test_the_command_scan_reads_fences_and_interpreter_spans_only():

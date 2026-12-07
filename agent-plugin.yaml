@@ -1,11 +1,11 @@
 schemaVersion: 1
 name: jbaruch/nanoclaw-conferences
 version: 0.2.27
-description: Discovers and verifies conference calls for papers, ranks their relevance, and tracks user decisions across NanoClaw sessions.
+description: Finds and verifies public conference calls for papers and ranks them against the caller's interests.
 source:
   repository: https://github.com/jbaruch/nanoclaw-conferences
   tesslIdentity: jbaruch/nanoclaw-conferences
 artifacts:
   skills:
     - id: check-cfps
-      path: skills/check-cfps
+      path: acr/skills/check-cfps

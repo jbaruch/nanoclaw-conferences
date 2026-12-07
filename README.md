@@ -6,7 +6,7 @@ Conference CFP discovery for NanoClaw. Finds open calls-for-papers relevant to t
 
 Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` mechanism.
 
-## Capabilities
+## Tessl overlay capabilities
 
 1. **Multi-source discovery** — Sessionize speaker API, `developers.events`, `javaconferences.org`, plus targeted web search for gaps in interactive checks
 2. **Source-aware verification** — Sessionize is authority for Sessionize-sourced entries; non-Sessionize feeds are deadline-of-record; batched re-verification per run
@@ -15,17 +15,11 @@ Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` 
 5. **Travel-conflict detection** — cross-checks CFP conference dates against the trip schedule and flags overlaps
 6. **Priority-interest tagging** — deterministic prefilter plus AI arbitration against an owner-defined priority list
 
-The Tessl overlay's format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
+The format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
 
 ## Installation
 
-The first ACR release provides interactive `check-cfps` only. After it is published, install it in an ACR-managed checkout with:
-
-```sh
-acr install github:jbaruch/nanoclaw-conferences
-```
-
-Keep the Tessl overlay for authenticated proposal submission, `conference-followups`, and the scheduled `nightly-cfp-sync`. Installing the ACR package does not switch a running NanoClaw overlay.
+### Tessl overlay
 
 ```
 tessl install jbaruch/nanoclaw-conferences
@@ -38,6 +32,21 @@ additionalTiles: ["nanoclaw-conferences"]
 ```
 
 Load the overlay at the **main or trusted** tier — the skill reads `/workspace/trusted/user_professional.md` for the user's speaking topics.
+
+### ACR discovery package
+
+Once an ACR release is available, install it in an ACR-managed checkout with:
+
+```sh
+acr install github:jbaruch/nanoclaw-conferences
+```
+
+ACR ships only the [public CFP discovery skill](acr/skills/check-cfps/SKILL.md).
+It requires public web access from the host and uses only caller-supplied
+preferences. It does not use the NanoClaw CFP state, private profile, or
+Sessionize credentials. Proposal submission, conference follow-ups, and the
+nightly sync remain Tessl-only. Installing via ACR does not replace a running
+NanoClaw overlay.
 
 ## Required environment
 
@@ -72,7 +81,6 @@ Reads of admin-owned files resolve because admin co-loads with this overlay in t
 
 | Rule | Description |
 |---|---|
-| [Conference Proposal Submission](rules/conference-proposal-submission.md) | Tessl only. Verifies the CFP and submission identity, then waits for the owner to select proposals before sending them. |
 
 ## Skills
 
@@ -110,6 +118,22 @@ The `nightly-cfp-sync` cadence wrapper carries its own scripts:
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass
 
+## Publishing
+
+Pushes to `main` and manual runs with `publish_acr` left off use the existing
+Tessl publisher. To publish to ACR, first merge the desired
+[`agent-plugin.yaml`](agent-plugin.yaml) version and discovery skill to `main`.
+Then run [Review & Publish Plugin](.github/workflows/publish.yml) from the
+`main` branch with `publish_acr` enabled. That run publishes only to ACR,
+using the commit selected by the dispatch. A branch or tag other than
+`refs/heads/main` is rejected.
+
+ACR uses the explicit manifest version and never moves an existing version tag.
+If a release fails after tagging, rerun the original workflow run to retry the
+same commit and version. A new dispatch selects the then-current commit on
+`main`. Local `acr validate . --json` lists the selected files without
+publishing anything.
+
 ## Dependency updates
 
 [Renovate](https://github.com/jbaruch/nanoclaw-conferences/blob/main/renovate.json)
@@ -117,12 +141,6 @@ is this repository's only dependency scanner. Its native
 [pip requirements](https://docs.renovatebot.com/modules/manager/pip_requirements/)
 and [GitHub Actions](https://docs.renovatebot.com/modules/manager/github-actions/)
 managers cover `requirements-dev.txt` and `.github/workflows/`.
-
-Ordinary merges use the Tessl publisher's registry-aware autobump and changelog
-stamping. For an ACR release, dispatch [Review & Publish Plugin](.github/workflows/publish.yml)
-on `main` with `publish_acr` enabled. The ACR publisher uses the selected commit's
-`agent-plugin.yaml` version. Choose a version not already tagged at another commit.
-To retry a partial ACR release, rerun the same dispatch.
 
 The SHA-pinned reusable workflow in [publish.yml](.github/workflows/publish.yml)
 keeps an inline `# main` comment so Renovate can renew its digest against that

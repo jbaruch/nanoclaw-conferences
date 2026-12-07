@@ -12,6 +12,9 @@ tests/
 pyproject.toml
 requirements-dev.txt
 /renovate.json
+/acr/
+/agent-plugin.yaml
+/.test-dependencies/
 
 # Python build artifacts
 __pycache__/
