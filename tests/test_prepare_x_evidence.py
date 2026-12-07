@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts/prepar
 PREPARE = run_path(str(SCRIPT))["prepare"]
 NOW = datetime(2026, 12, 4, 18, tzinfo=UTC)
 COMMAND = (sys.executable, str(SCRIPT), "--now", NOW.strftime("%Y-%m-%dT%H:%M:%SZ"))
-SKILL = SCRIPT.parent.parent / "SKILL.md"
+SKILL = SCRIPT.parent.parent / "references" / "discovery-workflow.md"
 SNAPSHOT_PATH = "/workspace/group/state/social/x-conference-evidence.json"
 RECEIVER_MOUNT = "/home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py"
 

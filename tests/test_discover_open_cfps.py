@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 _BASE = "https://sessionize.com/api/universal"
 
 
@@ -53,8 +55,8 @@ class _FakeResponse:
     def __exit__(self, *_exc):
         return False
 
-    def read(self):
-        return self._body
+    def read(self, size=-1):
+        return self._body if size < 0 else self._body[:size]
 
 
 def _patch_fetch(monkeypatch, *, events=None, raise_exc=None, capture=None):
@@ -66,6 +68,15 @@ def _patch_fetch(monkeypatch, *, events=None, raise_exc=None, capture=None):
         return _FakeResponse(events)
 
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+
+def test_nightly_sessionize_body_is_bounded(discover_open_cfps, monkeypatch):
+    module, _state = discover_open_cfps
+    _patch_fetch(monkeypatch, events=[{"name": "x" * 100}])
+    monkeypatch.setattr(module, "NIGHTLY_RESPONSE_MAX_BYTES", 16)
+    with pytest.raises(ValueError, match="exceeds the nightly size limit"):
+        module.fetch_open_cfps("https://fixture.example", "fixture", nightly=True)
+    assert module.fetch_open_cfps("https://fixture.example", "fixture") == [{"name": "x" * 100}]
 
 
 # --- pure parse (build_candidates) ----------------------------------------
@@ -113,6 +124,18 @@ def test_existing_slugs_skipped(discover_open_cfps):
     out = module.build_candidates(events, existing_slugs={"known-2026"})
     assert out["counts"]["skipped_existing"] == 1
     assert [c["slug"] for c in out["candidates"]] == ["new-2026"]
+
+
+def test_nightly_defers_state_read(discover_open_cfps, monkeypatch, capsys):
+    module, state = discover_open_cfps
+    state.write_text("invalid JSON that must not be read during the fetch")
+    monkeypatch.setenv("SESSIONIZE_SPEAKER_KEY", "test-key")
+    calls = []
+    _patch_fetch(monkeypatch, events=[_event("fixture")], capture=calls)
+
+    assert module.main(["--state", str(state), "--defer-state-filter"]) == 0
+    assert [row["slug"] for row in json.loads(capsys.readouterr().out)["candidates"]] == ["fixture"]
+    assert calls == [(f"{_BASE}/open-cfps", "test-key")]
 
 
 def test_event_without_cfplink_skipped_and_counted(discover_open_cfps):

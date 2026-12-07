@@ -55,13 +55,19 @@ Then apply priority rules (earlier wins):
 
    It stamps `schema_version: 1` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`, `remind`), idempotently, and rewrites the file only when something changed. Output: `{"total": M, "stamped": N}`. A non-zero exit means the state file is missing/unreadable — surface it.
 
-12. Do NOT hand-write the top-level `_last_checked`. After stamping schema versions, run the deterministic freshness stamper — the single writer of `_last_checked`:
+12. Do NOT hand-write the top-level `_last_checked`. After stamping schema versions, run the deterministic freshness stamper, the single writer of `_last_checked`. For every scheduled run or nightly handoff (including a manual nightly refresh), use the default command:
 
    ```bash
    python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-last-checked.py
    ```
 
-   It is **evidence-gated** (jbaruch/nanoclaw-conferences#8): it advances `_last_checked` only when the `verify-sessionize.py` driver left a `verify-evidence.json` marker for this run showing ≥1 entry resolved from a live response (or there was nothing to verify). Output on a clean stamp: `{"_last_checked": "<iso>", "verification": "live"|"none-required"}`, exit 0. If verification did not happen (driver skipped, or a total Sessionize outage), it does NOT advance the heartbeat — it writes `_last_checked_skipped` and **exits 3**: treat that exit like a stamp failure (do NOT proceed to clear the checkpoint in item 13; report a skipped-verification run). On exit 3, ALSO invalidate the verification stages so a same-day retry re-runs Step 5 live instead of resuming the failed evidence (jbaruch/nanoclaw-conferences#31):
+   The default requires a verdict for every Sessionize entry and zero failures. Only a direct interactive check-cfps run uses the existing partial-success policy:
+
+   ```bash
+   python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-last-checked.py --allow-partial
+   ```
+
+   The stamper reads the current run's `verify-evidence.json` from `verify-sessionize.py` (jbaruch/nanoclaw-conferences#8). Exit 0 emits `{"_last_checked": "<iso>", "verification": "live"|"none-required"}`. If evidence is missing or does not satisfy the selected gate, the stamper holds the heartbeat, writes `_last_checked_skipped`, and **exits 3**. Do not clear the checkpoint in item 13. Report skipped verification and invalidate the verification stages so a same-day retry re-runs Step 5 instead of reusing the failed evidence (jbaruch/nanoclaw-conferences#31):
 
    ```bash
    python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py invalidate verify working_set verify-evidence

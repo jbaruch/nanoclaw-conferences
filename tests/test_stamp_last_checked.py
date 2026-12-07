@@ -14,7 +14,10 @@ Locks down the evidence-gated freshness-heartbeat contract:
 """
 
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -328,6 +331,119 @@ def test_write_failure_exits_1(stamp_last_checked, monkeypatch, tmp_path, capsys
     assert rc == 1
     assert "cannot write" in captured.err
     assert str(state_path) in captured.err
+
+
+def test_direct_interactive_partial_verification_can_still_stamp(
+    stamp_last_checked, monkeypatch, tmp_path, capsys
+):
+    _freeze(stamp_last_checked, monkeypatch)
+    state = tmp_path / "cfp-state.json"
+    state.write_text("{}")
+    evidence = _evidence_file(tmp_path, slugs_expected=2, resolved=1, verify_failed=1)
+    assert (
+        stamp_last_checked.main(
+            ["--state", str(state), "--evidence", str(evidence), "--allow-partial"]
+        )
+        == 0
+    )
+    assert _payload(capsys.readouterr())["verification"] == "live"
+
+
+@pytest.mark.parametrize(
+    "overrides", [{"verified": 1}, {"verify_failed": False}, {"dropped": None}]
+)
+def test_scheduled_rejects_incomplete_or_malformed_counts(stamp_last_checked, overrides):
+    evidence = {
+        "run_date": _TODAY,
+        "sessionize_total": 2,
+        "verified": 2,
+        "dismissed": 0,
+        "dropped": 0,
+        "verify_failed": 0,
+        **overrides,
+    }
+    assert stamp_last_checked.verification_state(evidence, _TODAY)[0] is False
+
+
+def test_scheduled_failed_verification_holds_both_markers_then_retries(
+    stamp_last_checked, monkeypatch, tmp_path, capsys, run_state, verify_sessionize
+):
+    _freeze(stamp_last_checked, monkeypatch)
+    checkpoint, run_dir = run_state
+    verifier, _ = verify_sessionize
+    _freeze(checkpoint, monkeypatch)
+    _freeze(verifier, monkeypatch)
+    assert checkpoint.main(["begin"]) == 0
+    capsys.readouterr()
+    # Earlier the same day does not count as evidence from this wake.
+    old = "2026-06-15T05:30:00Z"
+    old_cursor = "2026-06-12T06:30:00Z"
+    state = tmp_path / "cfp-state.json"
+    state.write_text(json.dumps({"_last_checked": old}))
+    cursor = tmp_path / "cursor.json"
+    cursor.write_text(json.dumps({"schema_version": 1, "last_run": old_cursor}))
+    stamp_cursor = (
+        Path(__file__).resolve().parents[1] / "skills/nightly-cfp-sync/scripts/stamp-cursor.py"
+    )
+    since = "2026-06-15T06:30:00Z"
+
+    slugs = ("conf-a", "conf-b")
+    prep = verifier.prepare(
+        [
+            {
+                "id": slug,
+                "cohort": "stored",
+                "source": "sessionize-speaker-api",
+                "cfp_url": f"https://sessionize.com/{slug}",
+            }
+            for slug in slugs
+        ]
+    )
+    evidence = run_dir / "verify-evidence.json"
+
+    def fetch_one(_base, _key, slug):
+        if slug in unavailable:
+            return {"slug": slug, "error": "fixture outage"}
+        return {"slug": slug, "cfp_open": True, "cfp_end_local": "2026-07-01"}
+
+    monkeypatch.setattr(verifier, "fetch_one", fetch_one)
+    for unavailable in (slugs, slugs[:1], ()):
+        report = verifier.drive(prep, "https://offline.invalid", "fixture", run_dir)
+        failed = len(unavailable)
+        assert report["evidence"]["verify_failed"] == failed
+        assert report["evidence"]["verified"] == len(slugs) - failed
+        # Same default command as scheduled Step 8, with only a temp-state override.
+        heartbeat_rc = stamp_last_checked.main(["--state", str(state)])
+        report = _payload(capsys.readouterr())
+        # Even a mistaken cursor attempt after a held heartbeat cannot stamp.
+        cursor_run = subprocess.run(
+            [
+                sys.executable,
+                str(stamp_cursor),
+                "--state",
+                str(state),
+                "--cursor",
+                str(cursor),
+                "--since",
+                since,
+                "--now",
+                _FROZEN_ISO,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert (heartbeat_rc, cursor_run.returncode) == ((3, 3) if failed else (0, 0))
+        assert report["verification"] == ("skipped" if failed else "live")
+        assert _read(state)["_last_checked"] == (old if failed else _FROZEN_ISO)
+        assert _read(cursor)["last_run"] == (old_cursor if failed else _FROZEN_ISO)
+        if failed:
+            assert _read(state)["_last_checked_skipped"] == _FROZEN_ISO
+            assert checkpoint.main(["invalidate", "verify", "working_set", "verify-evidence"]) == 0
+            capsys.readouterr()
+            assert not evidence.exists()
+        else:
+            assert "_last_checked_skipped" not in _read(state)
 
 
 if __name__ == "__main__":

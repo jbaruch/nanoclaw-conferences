@@ -26,6 +26,9 @@ with `slug` = last path segment of `cfpLink`, `cfp_url` = `cfpLink`,
 status) are skipped — Step 2 only surfaces genuinely new candidates; the stored
 cohort is re-verified separately in Step 5.
 
+`--defer-state-filter` is for nightly discovery only. It skips reading state
+and leaves the existing-slug filter to the post-reconciliation handoff step.
+
 Config (host-injected container env, see README): `SESSIONIZE_SPEAKER_KEY`
 (required; sent as `X-API-KEY`, the same key the host's open-cfps handler used)
 and `SESSIONIZE_API_BASE` (optional override of the
@@ -55,6 +58,7 @@ DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 DEFAULT_API_BASE = "https://sessionize.com/api/universal"
 SESSIONIZE_SOURCE = "sessionize-speaker-api"
 HTTP_TIMEOUT = 15
+NIGHTLY_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 
 
 def _obj(value: object) -> dict:
@@ -133,7 +137,7 @@ def build_candidates(events: object, existing_slugs: set[str]) -> dict:
     }
 
 
-def fetch_open_cfps(base: str, api_key: str) -> list:
+def fetch_open_cfps(base: str, api_key: str, *, nightly: bool = False) -> list:
     """GET the open-cfps list from the Sessionize universal API. Raises on
     transport/HTTP/decode failure or a non-array body — the caller turns any
     raise into a non-zero exit so an outage is never read as 'no new CFPs'.
@@ -142,7 +146,10 @@ def fetch_open_cfps(base: str, api_key: str) -> list:
     url = f"{base.rstrip('/')}/open-cfps"
     request = urllib.request.Request(url, headers={"X-API-KEY": api_key}, method="GET")
     with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+        raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
+    if nightly and len(raw) > NIGHTLY_RESPONSE_MAX_BYTES:
+        raise ValueError("open-cfps response exceeds the nightly size limit")
+    payload = json.loads(raw.decode("utf-8"))
     if not isinstance(payload, list):
         raise ValueError(f"open-cfps response was {type(payload).__name__}, expected a JSON array")
     return payload
@@ -167,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Deterministic Sessionize open-CFP discovery for check-cfps Step 2."
     )
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH)
+    parser.add_argument("--defer-state-filter", action="store_true")
     args = parser.parse_args(argv)
 
     api_key = os.environ.get("SESSIONIZE_SPEAKER_KEY")
@@ -176,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     base = os.environ.get("SESSIONIZE_API_BASE") or DEFAULT_API_BASE
 
     try:
-        existing = _existing_slugs(args.state)
+        existing = set() if args.defer_state_filter else _existing_slugs(args.state)
     except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
         sys.stderr.write(
             f"discover-open-cfps: cannot read {args.state}: {type(exc).__name__}: {exc}\n"
@@ -184,13 +192,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        events = fetch_open_cfps(base, api_key)
+        events = fetch_open_cfps(base, api_key, nightly=args.defer_state_filter)
     except (
         urllib.error.URLError,
         OSError,
         UnicodeDecodeError,
         ValueError,
         json.JSONDecodeError,
+        RecursionError,
     ) as exc:
         # UnicodeDecodeError (a ValueError subclass) named explicitly: a
         # non-UTF-8 body exits 1 with this diagnostic, never a stack trace.

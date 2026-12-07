@@ -60,8 +60,15 @@ Exit code 0 on success. Exit code 1 when cfp-state.json exists but cannot be
 read or parsed — the state filter (sent/dismissed/remind/blocked) must not be
 silently skipped, so an unreadable state file is a hard failure, never an
 empty state.
+
+Nightly only: `--defer-state-filter` skips local CFP state and travel reads and
+leaves source order and name collisions intact. After submission reconciliation,
+`--filter-nightly-handoff` reads the precheck data (or manual envelope) from
+stdin and applies current travel and CFP-state filters before deduplication,
+without fetching or writing anything.
 """
 
+import argparse
 import json
 import re
 import sys
@@ -138,6 +145,7 @@ def make_slug(name: str, conf_date: str = "", deadline: str = "") -> str:
 
 SOURCE_A_NAME = "developers.events"
 SOURCE_B_NAME = "javaconferences.org"
+NIGHTLY_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 
 # What a malformed upstream RECORD can realistically raise as it is read:
 # a wrong type where a str/dict/number belongs (AttributeError, TypeError),
@@ -211,11 +219,11 @@ def _finish_source(label: str, name: str, counts: dict, warnings: list) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def fetch_developers_events(warnings: list) -> tuple[list, dict]:
+def fetch_developers_events(warnings: list, *, nightly: bool = False) -> tuple[list, dict]:
     url = "https://developers.events/all-cfps.json"
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
     except Exception as e:
         warnings.append(f"Source A ({SOURCE_A_NAME}) unreachable: {e}")
         return [], _health("unreachable")
@@ -224,7 +232,10 @@ def fetch_developers_events(warnings: list) -> tuple[list, dict]:
     # JSON is a format failure, not a transport outage, and the health
     # contract distinguishes the two.
     try:
-        data = json.loads(body)
+        if nightly and len(raw) > NIGHTLY_RESPONSE_MAX_BYTES:
+            warnings.append(f"Source A ({SOURCE_A_NAME}): response exceeds the nightly size limit")
+            return [], _health("malformed_feed")
+        data = json.loads(raw.decode("utf-8", errors="replace"))
     except (ValueError, RecursionError) as e:
         # Every way the decoder can fail on input maps to the same outcome,
         # because letting one escape leaves the caller a traceback instead of
@@ -343,11 +354,11 @@ def fetch_developers_events(warnings: list) -> tuple[list, dict]:
 # ---------------------------------------------------------------------------
 
 
-def fetch_javaconferences(warnings: list) -> tuple[list, dict]:
+def fetch_javaconferences(warnings: list, *, nightly: bool = False) -> tuple[list, dict]:
     url = "https://javaconferences.org/conferences.json"
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
-            body = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read(NIGHTLY_RESPONSE_MAX_BYTES + 1) if nightly else resp.read()
     except Exception as e:
         warnings.append(f"Source B ({SOURCE_B_NAME}) unreachable: {e}")
         return [], _health("unreachable")
@@ -356,7 +367,10 @@ def fetch_javaconferences(warnings: list) -> tuple[list, dict]:
     # JSON is a format failure, not a transport outage, and the health
     # contract distinguishes the two.
     try:
-        data = json.loads(body)
+        if nightly and len(raw) > NIGHTLY_RESPONSE_MAX_BYTES:
+            warnings.append(f"Source B ({SOURCE_B_NAME}): response exceeds the nightly size limit")
+            return [], _health("malformed_feed")
+        data = json.loads(raw.decode("utf-8", errors="replace"))
     except (ValueError, RecursionError) as e:
         # Every way the decoder can fail on input maps to the same outcome,
         # because letting one escape leaves the caller a traceback instead of
@@ -626,13 +640,79 @@ def deduplicate(cfps: list) -> list:
 # ---------------------------------------------------------------------------
 
 
-def main():
+def filter_and_order(cfps: list, state: dict, today: date) -> list:
+    filtered = deduplicate([cfp for cfp in cfps if apply_state_filter(cfp, state, today)])
+    filtered.sort(key=lambda c: c.get("deadline", "9999-99-99"))
+    return filtered
+
+
+def filter_nightly_handoff(payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("expected a precheck object")
+    if payload.get("wake_agent") is True:
+        payload = payload.get("data")
+    discovery = payload.get("discovery") if isinstance(payload, dict) else None
+    if not isinstance(discovery, dict) or discovery.get("status") != "ready":
+        raise ValueError("expected a ready discovery handoff")
+    speaker, fetch = discovery.get("candidates"), discovery.get("fetch")
+    if not isinstance(fetch, dict) or fetch.get("feed_failure") is not False:
+        raise ValueError("expected a successful feed report")
+    cfps = fetch.get("cfps")
+    if not isinstance(speaker, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("slug"), str) for row in speaker
+    ):
+        raise ValueError("invalid Sessionize candidate list")
+    if not isinstance(cfps, list) or any(
+        not isinstance(row, dict)
+        or not isinstance(row.get("slug"), str)
+        or not isinstance(row.get("name"), str)
+        for row in cfps
+    ):
+        raise ValueError("invalid feed candidate list")
+
+    warnings = fetch.get("warnings", [])
+    if not isinstance(warnings, list) or any(not isinstance(item, str) for item in warnings):
+        raise ValueError("invalid feed warnings")
+    warnings = warnings.copy()
+    state = load_cfp_state()
+    trips = load_travel_schedule(warnings)
+    eligible = [row for row in cfps if not has_travel_conflict(row, trips)]
+    existing_slugs = {slug for slug in state if not slug.startswith("_")}
+    return {
+        **discovery,
+        "candidates": [row for row in speaker if row["slug"] not in existing_slugs],
+        "fetch": {
+            **fetch,
+            "warnings": warnings,
+            "cfps": filter_and_order(eligible, state, date.today()),
+        },
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--defer-state-filter", action="store_true")
+    mode.add_argument("--filter-nightly-handoff", action="store_true")
+    args = parser.parse_args(argv)
+    if args.filter_nightly_handoff:
+        try:
+            discovery = filter_nightly_handoff(json.load(sys.stdin))
+        except (ValueError, TypeError, AttributeError) as exc:
+            print(
+                f"check-cfps-fetch: nightly handoff filter failed: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+            return 1
+        print(json.dumps(discovery, separators=(",", ":")))
+        return 0
+
     warnings = []
     today = date.today()
 
     # Fetch
-    source_a, health_a = fetch_developers_events(warnings)
-    source_b, health_b = fetch_javaconferences(warnings)
+    source_a, health_a = fetch_developers_events(warnings, nightly=args.defer_state_filter)
+    source_b, health_b = fetch_javaconferences(warnings, nightly=args.defer_state_filter)
     all_cfps = source_a + source_b
     sources = {SOURCE_A_NAME: health_a, SOURCE_B_NAME: health_b}
     feed_failure = all(h["status"] in FAILED_STATUSES for h in sources.values())
@@ -648,8 +728,8 @@ def main():
         warnings.append("No usable CFPs from the primary sources — web search fallback needed")
 
     # Load supporting data
-    trips = load_travel_schedule(warnings)
-    state = load_cfp_state()
+    trips = [] if args.defer_state_filter else load_travel_schedule(warnings)
+    state = None if args.defer_state_filter else load_cfp_state()
 
     # Enrich with slug and days_left
     for cfp in all_cfps:
@@ -673,15 +753,12 @@ def main():
             continue
         if cfp.get("days_left", 0) < 0:
             continue
-        if has_travel_conflict(cfp, trips):
-            continue
-        if not apply_state_filter(cfp, state, today):
+        if not args.defer_state_filter and has_travel_conflict(cfp, trips):
             continue
         filtered.append(cfp)
 
-    # Deduplicate and sort by deadline
-    filtered = deduplicate(filtered)
-    filtered.sort(key=lambda c: c.get("deadline", "9999-99-99"))
+    if state is not None:
+        filtered = filter_and_order(filtered, state, today)
 
     output = {
         "cfps": filtered,
@@ -691,7 +768,8 @@ def main():
         "checked_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

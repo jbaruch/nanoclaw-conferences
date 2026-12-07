@@ -28,6 +28,10 @@ stamp is now *gated on verification evidence*:
     timestamp the watchdog can read and exit non-zero (code 3), so a run with no
     live verification cannot report clean success.
 
+The default (used by scheduled runs) additionally requires complete cohort
+coverage and zero failed verifications. Direct interactive runs opt into the
+partial-success policy described above with `--allow-partial`.
+
 A clean stamp clears any prior `_last_checked_skipped`. Only the two top-level
 `_`-prefixed config keys are touched; every CFP record and other config key is
 preserved. Atomic write (temp + fsync + os.replace, UTF-8, mode-preserving) so
@@ -138,7 +142,9 @@ def _count(evidence: dict, key: str) -> int:
     return value if isinstance(value, int) else 0
 
 
-def verification_state(evidence: dict | None, today: str) -> tuple[bool, str]:
+def verification_state(
+    evidence: dict | None, today: str, *, require_complete: bool = True
+) -> tuple[bool, str]:
     """Decide whether the heartbeat may advance, plus a reason string.
 
     Returns `(advance, reason)`. `advance` is True only when the marker is from
@@ -147,6 +153,8 @@ def verification_state(evidence: dict | None, today: str) -> tuple[bool, str]:
     verified/dismissed/dropped — a real verdict derived from live event data;
     entries that only failed verification (verify_failed) do not count, so a
     total Sessionize outage cannot pass the gate.
+
+    By default, require zero failed entries and a verdict for every entry.
 
     The "nothing to verify" branch keys on `sessionize_total` (the full
     Sessionize cohort: fetchable slugs PLUS unverifiable Sessionize entries),
@@ -164,14 +172,27 @@ def verification_state(evidence: dict | None, today: str) -> tuple[bool, str]:
         marker_date = evidence.get("run_date")
         return False, f"verify-evidence is stale (run_date={marker_date!r}, today={today})"
     cohort = evidence.get("sessionize_total", evidence.get("slugs_expected"))
+    verdict_keys = ("verified", "dismissed", "dropped")
+    resolved = sum(_count(evidence, key) for key in verdict_keys)
+    if cohort != 0 and resolved < 1:
+        return (
+            False,
+            "verify-evidence shows no entry resolved from a live Sessionize response this run",
+        )
+    if require_complete:
+        failed = evidence.get("verify_failed")
+        if type(failed) is not int or failed != 0:
+            return False, "scheduled verification has failed entries or no valid failure count"
+        verdicts = [evidence.get(key) for key in verdict_keys]
+        if (
+            type(cohort) is not int
+            or any(type(count) is not int or count < 0 for count in verdicts)
+            or resolved != cohort
+        ):
+            return False, "scheduled verification did not account for the full Sessionize cohort"
     if cohort == 0:
         return True, "none-required"
-    resolved = (
-        _count(evidence, "verified") + _count(evidence, "dismissed") + _count(evidence, "dropped")
-    )
-    if resolved >= 1:
-        return True, "live"
-    return False, "verify-evidence shows no entry resolved from a live Sessionize response this run"
+    return True, "live"
 
 
 def main(argv=None):
@@ -184,6 +205,13 @@ def main(argv=None):
         type=Path,
         default=None,
         help="verify-evidence.json path (default: $CFP_RUN_STATE_DIR/verify-evidence.json)",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--require-complete", action="store_true", help="Require full verification (default)"
+    )
+    mode.add_argument(
+        "--allow-partial", action="store_true", help="Retain the direct interactive stamp policy"
     )
     args = parser.parse_args(argv)
     evidence_path = args.evidence if args.evidence is not None else _default_evidence_path()
@@ -211,7 +239,9 @@ def main(argv=None):
             now_dt = datetime.now(UTC)
             now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
             today = now_dt.date().isoformat()
-            advance, reason = verification_state(evidence, today)
+            advance, reason = verification_state(
+                evidence, today, require_complete=not args.allow_partial
+            )
 
             if advance:
                 state["_last_checked"] = now

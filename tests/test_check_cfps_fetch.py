@@ -35,6 +35,7 @@ import json
 import os
 import time
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 
 import pytest
 
@@ -122,8 +123,38 @@ class _FakeResponse:
     def __exit__(self, exc_type, exc_val, exc_tb):
         return False
 
-    def read(self):
-        return self._body
+    def read(self, size=-1):
+        return self._body if size < 0 else self._body[:size]
+
+
+@pytest.mark.parametrize(
+    ("source_a", "source_b", "oversized"),
+    [
+        (" " * 32 + "[]", [], "developers.events"),
+        ([], " " * 32 + "[]", "javaconferences.org"),
+    ],
+)
+def test_nightly_oversize_feed_preserves_other_feed_health(
+    check_cfps_fetch, monkeypatch, capsys, source_a, source_b, oversized
+):
+    module, _, _ = check_cfps_fetch
+    monkeypatch.setattr(module, "NIGHTLY_RESPONSE_MAX_BYTES", 16)
+    read = _FakeResponse.read
+    sizes = []
+
+    def record_size(response, size=-1):
+        sizes.append(size)
+        return read(response, size)
+
+    monkeypatch.setattr(_FakeResponse, "read", record_size)
+    _patch_urlopen(monkeypatch, source_a=source_a, source_b=source_b)
+    code, stdout, _ = _run(module, monkeypatch, capsys, "--defer-state-filter")
+    report = json.loads(stdout)
+    assert code == 0
+    assert report["feed_failure"] is False
+    assert report["sources"][oversized]["status"] == "malformed_feed"
+    assert "exceeds the nightly size limit" in report["warnings"][0]
+    assert sizes == [17, 17]
 
 
 def _patch_urlopen(monkeypatch, *, source_a=None, source_b=None):
@@ -154,9 +185,9 @@ def _patch_urlopen(monkeypatch, *, source_a=None, source_b=None):
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
 
 
-def _run(module, monkeypatch, capsys):
+def _run(module, monkeypatch, capsys, *args):
     """Invoke main() with frozen date/datetime and captured stdout."""
-    monkeypatch.setattr("sys.argv", ["check-cfps-fetch.py"])
+    monkeypatch.setattr("sys.argv", ["check-cfps-fetch.py", *args])
     monkeypatch.setattr(module, "date", _make_frozen_date(date))
     monkeypatch.setattr(module, "datetime", _make_frozen_datetime(datetime))
     code = 0
@@ -202,6 +233,120 @@ def test_checked_at_is_utc_iso_with_z(check_cfps_fetch, monkeypatch, capsys):
     _, out, _ = _run(module, monkeypatch, capsys)
     payload = json.loads(out)
     assert payload["checked_at"] == "2026-04-30T12:00:00Z"
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_nightly_uses_travel_only_after_reconciliation(
+    check_cfps_fetch, monkeypatch, capsys, manual
+):
+    module, state, travel = check_cfps_fetch
+    state.write_text("not JSON yet")
+    read_travel = module.load_travel_schedule
+
+    def unexpected_read(_warnings):
+        pytest.fail("discovery must not read the private travel schedule")
+
+    monkeypatch.setattr(module, "load_travel_schedule", unexpected_read)
+    _patch_urlopen(
+        monkeypatch,
+        source_a=[],
+        source_b=[
+            _src_b_entry("Edition Conf", "2026-06-01", conf_date_iso="2026-06-10"),
+            _src_b_entry("Edition Conf", "2026-06-02", conf_date_iso="2027-06-10"),
+        ],
+    )
+    code, out, err = _run(module, monkeypatch, capsys, "--defer-state-filter")
+    assert (code, err) == (0, "")
+    fetch = json.loads(out)
+    assert fetch["warnings"] == []
+    assert [row["slug"] for row in fetch["cfps"]] == ["edition-conf-2026", "edition-conf-2027"]
+    payload = {"discovery": {"status": "ready", "fetch": fetch, "candidates": []}}
+    if manual:
+        payload = {"wake_agent": True, "data": payload}
+
+    # The local inputs become available only after discovery has finished.
+    state.write_text("{}")
+    schedule = '[{"uid":"trip-1","start":"2026-06-12","end":"2026-06-13"}]'
+    travel.write_text(schedule)
+    monkeypatch.setattr(module, "load_travel_schedule", read_travel)
+    _patch_urlopen(monkeypatch)
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(payload)))
+    code, out, err = _run(module, monkeypatch, capsys, "--filter-nightly-handoff")
+    assert (code, err) == (0, "")
+    assert json.loads(out)["fetch"] == {**fetch, "cfps": fetch["cfps"][1:]}
+    assert travel.read_text() == schedule
+
+    # Carry existing feed warnings through and append the local fallback warning.
+    travel.write_text("not JSON")
+    fetch["warnings"] = ["Source A warning"]
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(payload)))
+    code, out, err = _run(module, monkeypatch, capsys, "--filter-nightly-handoff")
+    assert (code, err) == (0, "")
+    filtered = json.loads(out)["fetch"]
+    assert filtered["cfps"] == fetch["cfps"][:1]
+    assert filtered["warnings"][0] == "Source A warning"
+    assert "Failed to load travel-schedule.json" in filtered["warnings"][1]
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_nightly_filters_reconciled_state_before_name_dedup(
+    check_cfps_fetch, monkeypatch, capsys, manual
+):
+    module, state, travel = check_cfps_fetch
+    travel.write_text("[]")
+    state.write_text('{"edition-conf-2026":{"status":"open"}}')
+    _patch_urlopen(
+        monkeypatch,
+        source_a=[_src_a_entry("Edition Conf", date(2026, 6, 1))],
+        source_b=[_src_b_entry("Edition Conf", "2026-06-01", conf_date_iso="2027-03-01")],
+    )
+    code, out, err = _run(module, monkeypatch, capsys, "--defer-state-filter")
+    assert (code, err) == (0, "")
+    fetch = json.loads(out)
+    assert [row["slug"] for row in fetch["cfps"]] == ["edition-conf-2026", "edition-conf-2027"]
+    payload = {
+        "discovery": {
+            "status": "ready",
+            "fetch": fetch,
+            "candidates": [{"slug": "new-confirmation"}, {"slug": "still-new"}],
+        }
+    }
+    if manual:
+        payload = {"wake_agent": True, "data": payload}
+    # Reconciliation can both mark a known CFP sent and insert a new record.
+    reconciled = '{"edition-conf-2026":{"status":"sent"},"new-confirmation":{"status":"sent"}}'
+    state.write_text(reconciled)
+    _patch_urlopen(monkeypatch)  # Any provider call after discovery is a test failure.
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(payload)))
+    code, out, err = _run(module, monkeypatch, capsys, "--filter-nightly-handoff")
+    assert (code, err) == (0, "")
+    filtered = json.loads(out)
+    assert filtered["status"] == "ready"
+    assert [row["slug"] for row in filtered["fetch"]["cfps"]] == ["edition-conf-2027"]
+    assert filtered["candidates"] == [{"slug": "still-new"}]
+    assert filtered["fetch"] == {**fetch, "cfps": fetch["cfps"][1:]}
+    assert state.read_text() == reconciled
+
+
+@pytest.mark.parametrize("broken_state", [False, True])
+def test_nightly_filter_failure_emits_no_filtered_payload(
+    check_cfps_fetch, monkeypatch, capsys, broken_state
+):
+    module, state, _ = check_cfps_fetch
+    state.write_text("not JSON")
+    _patch_urlopen(monkeypatch)
+    payload = {
+        "discovery": {
+            "status": "ready",
+            "fetch": {"feed_failure": False, "cfps": []},
+            "candidates": [] if broken_state else [None],
+        }
+    }
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(payload)))
+    code, out, err = _run(module, monkeypatch, capsys, "--filter-nightly-handoff")
+    assert code == 1
+    assert out == ""
+    assert ("cannot read" if broken_state else "nightly handoff filter failed") in err
 
 
 # ---------------------------------------------------------------------------
