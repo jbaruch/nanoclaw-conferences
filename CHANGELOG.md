@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.27 — 2026-12-07
+
+- chore(deps): update jbaruch/coding-policy digest to 464ad35 (#144)
+
 ## 0.2.26 — 2026-12-06
 
 - docs(conferences): separate follow-up and hold approvals (#143)
