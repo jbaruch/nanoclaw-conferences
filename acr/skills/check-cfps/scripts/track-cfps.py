@@ -43,9 +43,11 @@ def observations(payload):
             or url.username is not None
         ):
             raise ValueError("official_url must be a public HTTP(S) URL without credentials")
-        key = url._replace(netloc=url.netloc.lower(), fragment="").geturl()
+        normalized_url = url._replace(netloc=url.netloc.lower(), fragment="").geturl()
+        edition = " ".join(item["event"].casefold().split())
+        key = json.dumps([normalized_url, edition], separators=(",", ":"))
         if key in rows:
-            raise ValueError("duplicate official URL in batch")
+            raise ValueError("duplicate official URL and event edition in batch")
         rows[key] = (
             key,
             item["event"],

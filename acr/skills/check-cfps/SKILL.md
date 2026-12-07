@@ -32,20 +32,27 @@ continue checking other leads. Proceed immediately to Step 3.
 
 ## Step 3 — Track Verified Results Locally
 
-Only when the caller asks for tracking and supplies a dedicated local SQLite
-path, run the [tracking helper](scripts/track-cfps.py) with the JSON array on
-stdin: `python3 <skill-directory>/scripts/track-cfps.py --state <caller-path>`.
-If no path was supplied, ask for one without delaying the public report.
+If the caller did not ask for tracking, proceed to Step 4 without asking for
+a path. If tracking was requested but no dedicated local SQLite path was
+supplied, ask for one without delaying the public report. Otherwise, run the
+[tracking helper](scripts/track-cfps.py) with the JSON array on stdin:
+`python3 <skill-directory>/scripts/track-cfps.py --state <caller-path>`.
 Do not use the Tessl state file or any account data.
 
 Each observation has exactly `event` (include edition), `official_url`,
 `status` (`open` or `closed`), `deadline`, `timezone`, and `verified_on`
 (the date of the live check, YYYY-MM-DD). Use JSON null for an unstated
 deadline or time zone. Send only live-confirmed observations from Step 2.
+
+Tracking distinguishes editions even when they reuse an official URL. For
+updates, keep the same edition-qualified event name and official URL. The
+tracker ignores event-name case and whitespace differences, URL host case,
+and URL fragments when matching.
+
 Do not write unverified leads, infer closure from disappearance, or delete
-old rows. For a confirmed closure, use the same official edition URL as
-the tracked entry when it can be verified. On write failure, report it and
-continue to Step 4. A successful write reports written and skipped-older
+old rows. For a confirmed closure, use the same event and official URL as
+the tracked entry when that pairing can be verified. On write failure,
+report it and continue to Step 4. A successful write reports written and skipped-older
 counts. A lookup-only run never touches local state.
 
 ## Step 4 — Report Results

@@ -43,6 +43,38 @@ def test_tracking_persists_updates_and_preserves_newer_evidence(tmp_path):
         ).fetchall() == [("closed", None), ("open", None)]
 
 
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_reused_url_preserves_each_edition_and_updates_only_the_matching_one(tmp_path, same_batch):
+    state = tmp_path / "tracking.sqlite"
+    url = "https://example.org/cfp"
+    prior = dict(OBSERVATION, official_url=url, status="closed")
+    current = dict(prior, event="ExampleConf 2027", status="open", verified_on="2026-02-01")
+    if same_batch:
+        result = run(state, [prior, current])
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {"written": 2, "skipped_older": 0}
+    else:
+        for edition in (prior, current):
+            assert json.loads(run(state, [edition]).stdout) == {"written": 1, "skipped_older": 0}
+    update = dict(
+        current,
+        event=" exampleconf  2027 ",
+        official_url="https://EXAMPLE.org/cfp#deadline",
+        deadline="November 1",
+        verified_on="2026-02-02",
+    )
+    assert json.loads(run(state, [update]).stdout) == {"written": 1, "skipped_older": 0}
+    assert json.loads(run(state, [current]).stdout) == {"written": 0, "skipped_older": 1}
+    with sqlite3.connect(state) as db:
+        assert db.execute(
+            "SELECT event, status, deadline, verified_on FROM public_cfp_observations_v1 "
+            "ORDER BY verified_on"
+        ).fetchall() == [
+            (prior["event"], "closed", "October 1", "2026-01-01"),
+            (update["event"], "open", "November 1", "2026-02-02"),
+        ]
+
+
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -50,6 +82,11 @@ def test_tracking_persists_updates_and_preserves_newer_evidence(tmp_path):
         dict(OBSERVATION, official_url="https://user:pass@example.org/cfp"),
         dict(OBSERVATION, verified_on="9999-01-01"),
         OBSERVATION,
+        dict(
+            OBSERVATION,
+            event=" exampleconf  2026 ",
+            official_url=OBSERVATION["official_url"] + "#cfp",
+        ),
     ],
 )
 def test_invalid_batch_fails_before_opening_database(tmp_path, invalid):
