@@ -5,6 +5,7 @@ import io
 import json
 import socket
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
@@ -35,7 +36,10 @@ def distribution(kind="core", chance=0.99):
 
 def answer(fit, kind="core", chance=0.99):
     return {
-        "fit": {"type": "noul", "noul": fit},
+        "fit": {
+            "type": "choice",
+            "probabilities": {"fit": fit, "poor_fit": 1 - fit, "unsure": 0.0},
+        },
         "kind": {
             "type": "choice",
             "choice": kind,
@@ -304,7 +308,9 @@ def fake_jev(gate, monkeypatch, body):
 def test_one_http_request_asks_both_questions_and_reads_the_environment(gate, monkeypatch):
     raw = json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
     calls = fake_jev(gate, monkeypatch, raw)
-    assert gate.ask_jev({"candidate": {"name": "Conference"}})["fit"]["noul"] == 0.95
+    assert (
+        gate.ask_jev({"candidate": {"name": "Conference"}})["fit"]["probabilities"]["fit"] == 0.95
+    )
     assert len(calls) == 1
     request, timeout = calls[0]
     assert request.get_header("Authorization") == "Bearer test-key"
@@ -521,3 +527,153 @@ def test_shadow_cli_reports_invalid_inputs_and_storage_failure(gate, tmp_path, m
     assert "invalid record data" in result.err
     assert "invalid report data" in result.err
     assert "check the shadow directory" in result.err
+
+
+def test_complete_evidence_reaches_jev_and_sonnet(gate):
+    calls = []
+    candidate = {
+        "slug": "edition",
+        "name": "Conference",
+        "website": "https://example.org",
+        "cfp_url": "https://example.org/cfp",
+        "description": "Official event description",
+        "cfp_tracks": ["Java", "Developer tooling"],
+        "audience": "Professional software engineers",
+        "delivery_format": "Hybrid with on-site talks",
+        "tags": ["JVM"],
+        "organizer": {"name": "Association"},
+        "source": "sessionize-speaker-api",
+    }
+
+    def fetch(url):
+        calls.append(url)
+        return {"description": f"Current edition text from {url}", "warning": ""}
+
+    def ask(state):
+        assert state["candidate"]["cfp_text"].endswith("/cfp")
+        for key in ("cfp_tracks", "audience", "delivery_format", "source", "cfp_url"):
+            assert state["candidate"][key] == candidate[key]
+        assert state["evidence_status"]["truncated"] == []
+        return answer(0.6)
+
+    result = gate.score(candidate, "Full profile", "Full criteria", fetch=fetch, ask=ask)
+    assert calls == [candidate["website"], candidate["cfp_url"]]
+    assert result["verdict"] == "model"
+    assert result["evidence"]["cfp_tracks"] == ["Java", "Developer tooling"]
+
+
+def test_missing_evidence_is_reported_without_inferring_a_negative(gate):
+    unavailable = {"description": "", "warning": "website metadata unavailable"}
+    state = gate.build_evidence({"name": "Edition", "is_online": False}, "p", "c", unavailable, {})
+    assert state["candidate"] == {"name": "Edition", "is_online": False}
+    assert set(
+        ("cfp_tracks", "audience", "delivery_format", "website_description", "cfp_text")
+    ) <= (set(state["evidence_status"]["missing"]))
+    assert state["evidence_status"]["website_warning"] == unavailable["warning"]
+
+
+def test_truncation_reports_utf8_json_budget_and_keeps_smaller_fields(gate):
+    long_text = "🤖" * 10_000
+    candidate = {"description": long_text, "cfp_tracks": ["Java"], "organizer": [long_text]}
+    preview = {"description": long_text, "truncated": True}
+    state = gate.build_evidence(candidate, long_text, long_text, preview, preview)
+    assert len(json.dumps(state["candidate"])) <= 12 * 1024
+    assert state["candidate"]["cfp_tracks"] == ["Java"]
+    assert "organizer" not in state["candidate"]
+    assert len(json.dumps(state["speaker_profile"])) <= 16 * 1024
+    assert len(json.dumps(state["relevance_criteria"])) <= 16 * 1024
+    assert set(state["evidence_status"]["truncated"]) == {
+        "description",
+        "organizer",
+        "website_description",
+        "cfp_text",
+        "speaker_profile",
+        "relevance_criteria",
+    }
+
+
+@pytest.mark.parametrize(
+    "values,kind,verdict,reason",
+    [
+        ((0.85, 0.05, 0.1), "core", "open", "routing band met"),
+        ((0.35, 0.65, 0.0), "adjacent", "dismiss", "routing band met"),
+        ((0.05, 0.15, 0.80), "off_topic", "model", "fit unsure or tied"),
+        ((0.1, 0.45, 0.45), "core", "model", "fit unsure or tied"),
+        ((0.1, 0.5, 0.4), "core", "model", "insufficient poor-fit confidence"),
+        ((0.85, 0.1, 0.05), "unknown", "model", "audience unsure or tied"),
+        ((0.35, 0.55, 0.1), "not_dev", "dismiss", "routing band met"),
+        ((0.35, 0.35, 0.35), "core", "model", "invalid fit distribution"),
+    ],
+)
+def test_choice_fit_routes_and_reasons(gate, values, kind, verdict, reason):
+    response = answer(values[0], kind)
+    response["fit"]["probabilities"] = dict(zip(("fit", "poor_fit", "unsure"), values, strict=True))
+    result = gate.score({"slug": "edition"}, "profile", "criteria", ask=lambda state: response)
+    assert result["verdict"] == verdict
+    assert reason in result["reason"]
+
+
+def test_cfp_url_used_once_when_it_is_the_only_page(gate):
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return {"description": "In-person JVM track", "warning": ""}
+
+    url = "https://example.org/cfp"
+    result = gate.score(
+        {"slug": "edition", "cfp_url": url}, "p", "c", ask=lambda _: answer(0.9), fetch=fetch
+    )
+    assert calls == [url]
+    assert result["evidence"]["website_description"] == "In-person JVM track"
+
+
+def test_website_text_clipping_is_visible(gate, monkeypatch):
+    body = b"<h1>Call for papers</h1><p>" + b"a" * 5_000 + b"</p>"
+    fake_website(gate, monkeypatch, [(200, body)])
+    result = gate.website_meta.fetch_description("http://conference.example")
+    assert result["truncated"]
+    assert len(result["description"]) == gate.website_meta.MAX_DESCRIPTION
+
+
+def test_replay_compares_recorded_responses_without_writes(tmp_path):
+    path = tmp_path / "cases.jsonl"
+    old = answer(0.2)
+    old["fit"] = {"type": "noul", "noul": 0.2}
+    new = answer(0.2)
+    new["fit"]["probabilities"] = {"fit": 0.2, "poor_fit": 0.1, "unsure": 0.7}
+    records = [
+        {"slug": "flip", "old_answers": old, "new_answers": new},
+        {"slug": "shadow", "old_answers": old, "new_answers": new, "shadow_active": True},
+        {"slug": "errors", "old_answers": None, "new_answers": {}},
+    ]
+    original = "".join(json.dumps(record) + "\n" for record in records)
+    path.write_text(original)
+    result = subprocess.run(
+        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    flip, shadowed, errors = map(json.loads, result.stdout.splitlines())
+    assert flip["flipped"] and flip["old"]["verdict"] == "dismiss"
+    assert flip["new"]["verdict"] == "model"
+    assert flip["new"]["confidence"]["fit"] == 0.7
+    assert not shadowed["flipped"]
+    assert errors["old"]["reason"] == "unavailable" and errors["new"]["reason"] == "invalid"
+    assert errors["old"]["confidence"] is None
+    assert list(tmp_path.iterdir()) == [path] and path.read_text() == original
+
+
+@pytest.mark.parametrize("content,exit_code", [(None, 1), ('{"slug":"bad"}\n', 2)])
+def test_replay_input_failures(tmp_path, content, exit_code):
+    path = tmp_path / "cases.jsonl"
+    if content is not None:
+        path.write_text(content)
+    result = subprocess.run(
+        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == exit_code
+    assert result.stderr.startswith("replay-relevance:") and not result.stdout

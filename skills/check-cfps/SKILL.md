@@ -200,14 +200,14 @@ Country resolution and the verdict rules: `geo-gate.py` docstring.
 skills/check-cfps/references/jev-relevance.md
 ```
 
-Run its helper on every remaining candidate, including stored `open`/`approved` rows. Use the live speaker profile and local relevance criteria. Sessionize's universal API has no descriptions or tags; the helper combines existing metadata with bounded public website evidence from meta descriptions, headings, paragraphs and list items.
+Run its helper on every remaining candidate, including stored `open`/`approved` rows. Use the live speaker profile and local relevance criteria. Attach any verified `cfp_tracks`, `audience`, and `delivery_format` for the same edition to the in-memory candidates. Leave unavailable fields absent. The helper also reads bounded text from the event site and the official CFP URL.
 
 - `open` → `status: "open"`, `bot_notes` = the helper's reason.
 - `dismiss` → `status: "dismissed"`, `bot_notes` = the helper's substantive reason, including scores.
 - `preserve` → keep the entry unchanged.
 - `model` → analyze the candidate using Sonnet 5.5 or newer.
 - For a `model` result carrying `shadow`, have Sonnet judge the evidence independently, without the Jev verdict or scores. Record Sonnet's `open`, `dismiss`, or `uncertain` per the shadow procedure in `references/jev-relevance.md`. Apply the same decision and stickiness rules as for any other Sonnet case.
-- Give Sonnet the profile, local criteria, descriptions, tags, audience and speakers available in the helper's evidence.
+- Give Sonnet the profile, local criteria, candidate evidence, and the missing or truncated fields in `evidence_status`.
 - Interactive runs may research missing evidence.
 - Scheduled runs use the helper's fetched evidence and local data.
 - Never use Haiku for this judgment.

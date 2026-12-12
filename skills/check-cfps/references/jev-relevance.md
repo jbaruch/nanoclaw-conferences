@@ -9,16 +9,40 @@ TYPESAFE_API_KEY=onecli-managed python3 /home/node/.claude/skills/tessl__check-c
 Each object needs `slug`. Include available `name`, `description`, `tags`,
 `city`, `country`, `is_online`, `website`, `cfp_url`, `organizer`,
 `is_user_group`, `source`, `status`, `bot_notes`, and `user_actioned`.
-Attach Sessionize's verified event metadata from Step 5 in memory; do not
-invent descriptions or tags. The helper reads the speaker profile from
+Attach verified Step 5 metadata and any `cfp_tracks`, `audience`, and
+`delivery_format` observed for this edition in memory. Each of the three
+fields accepts a string or a list of strings. The helper reads the speaker profile from
 `/workspace/trusted/user_professional.md` and the operator's criteria from
 `/workspace/group/RELEVANCE-CRITERIA.md`.
 
 Use each parallel result's `slug`, `verdict`, and `reason` as Step 6 directs.
-For a model case, pass its `evidence` to Sonnet, including the fetched description.
-`metadata_warning` names missing website evidence; it is not evidence that
-a conference is irrelevant. A `model` result goes to Sonnet 5.5 or newer.
-Service errors, malformed answers and unknown audiences take that route.
+For a model case, pass its `evidence` and `evidence_status` to Sonnet 5.5
+or newer. Missing and truncated fields are reported by name. The gate records
+page warnings in `evidence_status` and summarizes them in `metadata_warning`.
+Service errors, malformed answers, a tied choice and either question's
+unsure choice go to Sonnet. The audience unsure option retains the output
+key `unknown`.
+
+The gate considers supplied edition metadata, event-site text
+(`website_description`), and text from a distinct CFP page (`cfp_text`).
+When the CFP URL is the only page or both URLs are identical, its preview
+appears once under `website_description`. Each page has a 15-second wall
+deadline, at most three redirects, and a 256 KiB HTML read limit. The parser
+extracts up to 4,096 normalized characters of descriptions, headings,
+paragraphs and list items. The JSON candidate object is capped at 12 KiB,
+with up to 4 KiB per value. Text is clipped at a character boundary and
+oversized structured values are omitted. The full profile and criteria are
+included up to 16 KiB each. These payload limits count JSON bytes after
+ASCII escaping.
+
+`fit` is the probability of a suitable in-person submission. The output
+also carries `fit_choice`, `fit_probabilities`, and the existing audience
+scores. The 0.85 high-fit, 0.35 low-fit and 0.80 audience-mass cutoffs still
+apply. A fit-only dismissal requires at least 0.65 explicit poor-fit mass,
+the negative mass implied by the original binary threshold. The existing
+seven-day window sends those dismissals to Sonnet. A decisive off-topic or
+nondeveloper audience can independently trigger a dismissal after both
+questions resolve their choices.
 Read the helper docstring for the exit and probability contracts.
 The initial evaluation is recorded in `skills/check-cfps/references/jev-calibration.md`.
 
@@ -55,9 +79,37 @@ Its complete input/output contract is in
 the run artifact. A small calibration set does not establish accuracy on
 future conferences.
 
+## Dry-run question replay
+
+Before deploying the revised questions, record paired raw `answers` objects
+for each labelled edition using the same pinned Jev model. Use the legacy
+gate at `a3e44de` for the baseline and the current `build_evidence` and
+`ask_jev` functions for the revised question and evidence packet. Freeze site
+and CFP previews for collection. Call the classifier functions directly in
+the evaluation environment to avoid starting the production shadow window.
+Include false suppressions, incomplete metadata and service errors.
+
+Write one JSONL object per case with `slug`, `old_answers` and
+`new_answers`. Record an unavailable response as JSON null. Set
+`shadow_active` to true to compare the effective routes during the shadow
+window. The default is false.
+
+```bash
+python3 /home/node/.claude/skills/tessl__check-cfps/scripts/replay-relevance.py recorded-cases.jsonl
+```
+
+The script reads only the recorded pairs. It emits one JSON object per case
+with each version's route, winning options and per-question confidences,
+plus `flipped` for a route change. Legacy fit confidence is the larger of
+Noul and its complement. Choice confidence is the largest recorded
+probability. Invalid and unavailable responses yield `model` with null
+confidence and a reason. Exit 0 means all rows were read, 1 means the file
+could not be read, and 2 means a malformed case envelope. On a malformed
+row, output for preceding rows is retained.
+
 ## Seven-day low speaker-fit shadow
 
-The 2026-12-12 owner decision applies to the existing Jev 1.14 fit and
+The 2026-12-12 owner decision applies to the Jev 1.14 fit and
 audience questions. The first nonempty Tier 3 invocation starts a seven-day
 UTC interval per group. During that interval, a valid result with fit at or
 below 0.35 that would dismiss solely on fit goes to Sonnet and carries
