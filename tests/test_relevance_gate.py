@@ -5,6 +5,7 @@ import io
 import json
 import socket
 import subprocess
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 
@@ -145,7 +146,10 @@ def test_cli_processes_the_whole_cohort_in_order(gate, tmp_path, monkeypatch, ca
     profile = tmp_path / "profile.md"
     profile.write_text("Current profile")
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps([{"slug": str(i)} for i in range(51)])))
-    monkeypatch.setattr(gate, "score", lambda row, *args: {"slug": row["slug"], "verdict": "model"})
+    monkeypatch.setattr(gate.relevance_shadow, "DIRECTORY", tmp_path / "shadow")
+    monkeypatch.setattr(
+        gate, "score", lambda row, *args, **kwargs: {"slug": row["slug"], "verdict": "model"}
+    )
     assert gate.main(["--profile", str(profile), "--criteria", str(profile)]) == 0
     assert [row["slug"] for row in json.loads(capsys.readouterr().out)] == [
         str(i) for i in range(51)
@@ -396,3 +400,124 @@ def test_incomplete_or_indeterminate_distributions_go_to_the_model(gate, values)
 def test_documented_rounded_distribution_is_usable(gate):
     values = {"core": 0.9, "adjacent": 0.06, "off_topic": 0.03, "not_dev": 0.01, "unknown": 0.01}
     assert gate.route(0.95, values) == "open"
+
+
+@pytest.mark.parametrize(
+    "fit,kind,chance,active,verdict,marked",
+    [
+        (0.35, "core", 0.99, True, "model", True),
+        (0.20, "off_topic", 0.79, True, "model", True),
+        (0.20, "off_topic", 0.80, True, "dismiss", False),
+        (0.20, "core", 0.99, False, "dismiss", False),
+        (0.36, "core", 0.99, True, "model", False),
+        (0.20, "unknown", 0.99, True, "model", False),
+        (0.20, "off_topic", 0.50, True, "model", False),
+        (0.95, "core", 0.99, True, "open", False),
+        (float("nan"), "core", 0.99, True, "model", False),
+    ],
+)
+def test_shadow_only_changes_low_fit_only_dismissals(
+    gate, fit, kind, chance, active, verdict, marked
+):
+    result = gate.score(
+        {"slug": "cfp"},
+        "profile",
+        "criteria",
+        shadow_batch="a" * 32 if active else None,
+        ask=lambda state: answer(fit, kind, chance),
+    )
+    assert result["verdict"] == verdict
+    assert ("shadow" in result) == marked
+    if marked:
+        assert result["shadow"]["jev"] == "dismiss"
+        assert not result["reason"].startswith("Dismissed:")
+
+
+def test_window_persists_and_expires_at_seven_days(gate, tmp_path):
+    shadow = gate.relevance_shadow
+    start = datetime(2026, 12, 15, tzinfo=UTC)
+    assert shadow.active(tmp_path, start)
+    assert shadow.active(tmp_path, start + timedelta(days=7, microseconds=-1))
+    assert not shadow.active(tmp_path, start + timedelta(days=7))
+    assert json.loads((tmp_path / "start.json").read_text()) == start.isoformat()
+
+
+def test_broken_window_preserves_sonnet_and_other_routes(gate, tmp_path, monkeypatch, capsys):
+    shadow_dir = tmp_path / "shadow"
+    shadow_dir.mkdir()
+    (shadow_dir / "start.json").write_text("{}")
+    profile = tmp_path / "profile"
+    profile.write_text("Profile and criteria")
+    monkeypatch.setattr(gate.relevance_shadow, "DIRECTORY", shadow_dir)
+    monkeypatch.setattr(gate, "ask_jev", lambda state: answer(0.2, state["candidate"]["name"]))
+    candidates = [{"slug": name, "name": name} for name in ("core", "off_topic")]
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(candidates)))
+    assert gate.main(["--profile", str(profile), "--criteria", str(profile)]) == 0
+    result = capsys.readouterr()
+    assert [row["verdict"] for row in json.loads(result.out)] == ["model", "dismiss"]
+    assert "repair the shadow directory" in result.err
+
+
+def test_record_and_read_only_report(gate, tmp_path, monkeypatch, capsys):
+    shadow = gate.relevance_shadow
+    directory = tmp_path / "shadow"
+    args = ["--directory", str(directory)]
+    assert shadow.main(["report", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["agreement_rate"] is None
+    assert not directory.exists()
+
+    scores = [
+        gate.score(
+            {"slug": slug},
+            "profile",
+            "criteria",
+            shadow_batch="a" * 32,
+            ask=lambda state: answer(0.2),
+        )
+        for slug in ("one", "two", "three", "four", "five")
+    ]
+    scores.append({"slug": "other", "verdict": "open"})
+    payload = {
+        "scores": scores,
+        "sonnet": {"one": "dismiss", "two": "open", "three": "uncertain", "five": "dismiss"},
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert shadow.main(["record", *args]) == 0
+    assert json.loads(capsys.readouterr().out) == {"recorded": 5}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert shadow.main(["record", *args]) == 0
+    assert json.loads(capsys.readouterr().out) == {"recorded": 5}
+    before = {path.name: path.read_bytes() for path in directory.iterdir()}
+    assert len(before) == 1
+    rows = json.loads(next(iter(before.values())))
+    assert rows[0] == {
+        "event": shadow.EVENT,
+        "schema_version": 1,
+        "slug": "one",
+        "model": gate.MODEL,
+        "jev": "dismiss",
+        "sonnet": "dismiss",
+    }
+    assert shadow.main(["report", *args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == {
+        "comparisons": {"agree": 2, "disagree": 1, "uncertain": 1, "missing": 1},
+        "agreement_rate": 2 / 3,
+    }
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == before
+
+
+def test_shadow_cli_reports_invalid_inputs_and_storage_failure(gate, tmp_path, monkeypatch, capsys):
+    shadow = gate.relevance_shadow
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"scores":[],"sonnet":{"extra":"open"}}'))
+    assert shadow.main(["record", "--directory", str(tmp_path)]) == 2
+    assert not list(tmp_path.iterdir())
+    batch = tmp_path / "batch-invalid.json"
+    batch.write_text("[{}]")
+    assert shadow.main(["report", "--directory", str(tmp_path)]) == 2
+    assert shadow.main(["report", "--directory", str(batch)]) == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert "invalid record data" in result.err
+    assert "invalid report data" in result.err
+    assert "check the shadow directory" in result.err

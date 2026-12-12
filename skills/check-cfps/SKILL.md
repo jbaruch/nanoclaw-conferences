@@ -206,6 +206,7 @@ Run its helper on every remaining candidate, including stored `open`/`approved` 
 - `dismiss` → `status: "dismissed"`, `bot_notes` = the helper's substantive reason, including scores.
 - `preserve` → keep the entry unchanged.
 - `model` → analyze the candidate using Sonnet 5.5 or newer.
+- For a `model` result carrying `shadow`, have Sonnet judge the evidence independently, without the Jev verdict or scores. Record Sonnet's `open`, `dismiss`, or `uncertain` per the shadow procedure in `references/jev-relevance.md`. Apply the same decision and stickiness rules as for any other Sonnet case.
 - Give Sonnet the profile, local criteria, descriptions, tags, audience and speakers available in the helper's evidence.
 - Interactive runs may research missing evidence.
 - Scheduled runs use the helper's fetched evidence and local data.

@@ -9,8 +9,10 @@ The feature's stdlib HTTP adapter makes one request per candidate. Its
 recorded probabilities determine the route; provider labels are not gates.
 
 Output: parallel JSON array of {slug, verdict: open|dismiss|model|preserve,
-reason, fit?, kind?, probabilities?, evidence?, metadata_warning}. No state file is written.
-Scores are run artifacts; callers persist only the existing status/bot_notes.
+reason, fit?, kind?, probabilities?, evidence?, metadata_warning, shadow?}.
+Scores are run artifacts; callers persist only the existing status/bot_notes
+in CFP state. Low-fit-only dismissals carry a shadow marker during the first
+seven days and use the model route. The window is tracked separately.
 User-actioned and geo-dismissed rows are preserved without any network call.
 Tiers 1 and 2 must run before this helper; pass only Tier 3 rows.
 
@@ -31,9 +33,13 @@ import sys
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
+import relevance_shadow
 import website_meta
+from state_lock import LockError
 
 # Renew monthly from /v1/models; rerun the labelled calibration before changing.
 MODEL = "jev-1.14.0"
@@ -167,6 +173,10 @@ def metadata(url: str) -> dict:
         return {"description": "", "warning": "website metadata unavailable"}
 
 
+def irrelevant_mass(probabilities: dict) -> float:
+    return probabilities["off_topic"] + probabilities["not_dev"]
+
+
 def route(fit: float, probabilities: dict) -> str:
     check_distribution(probabilities)
     if not probability(fit):
@@ -175,16 +185,23 @@ def route(fit: float, probabilities: dict) -> str:
     winners = [key for key, value in probabilities.items() if value == highest]
     if len(winners) != 1 or winners[0] == "unknown":
         return "model"
-    irrelevant = probabilities["off_topic"] + probabilities["not_dev"]
     relevant = probabilities["core"] + probabilities["adjacent"]
-    if fit <= LOW_FIT or irrelevant >= KIND_PROBABILITY:
+    if fit <= LOW_FIT or irrelevant_mass(probabilities) >= KIND_PROBABILITY:
         return "dismiss"
     if fit >= HIGH_FIT and relevant >= KIND_PROBABILITY:
         return "open"
     return "model"
 
 
-def score(candidate: dict, profile: str, criteria: str, *, ask=None, fetch=None) -> dict:
+def score(
+    candidate: dict,
+    profile: str,
+    criteria: str,
+    *,
+    shadow_batch: str | None = None,
+    ask=None,
+    fetch=None,
+) -> dict:
     slug = candidate["slug"]
     notes = candidate.get("bot_notes") or ""
     if candidate.get("user_actioned") is True or (
@@ -219,8 +236,20 @@ def score(candidate: dict, profile: str, criteria: str, *, ask=None, fetch=None)
         }
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
+    shadow = {}
+    if shadow_batch and verdict == "dismiss" and irrelevant_mass(probabilities) < KIND_PROBABILITY:
+        verdict = "model"
+        shadow = {
+            "shadow": {
+                "event": relevance_shadow.EVENT,
+                "jev": "dismiss",
+                "model": MODEL,
+                "batch": shadow_batch,
+            }
+        }
     prefix = "Dismissed: " if verdict == "dismiss" else ""
     return {
+        **shadow,
         "slug": slug,
         "verdict": verdict,
         "fit": fit,
@@ -273,8 +302,24 @@ def main(argv=None) -> int:
     except (ValueError, RecursionError):
         print("relevance-gate: supply a JSON array of objects with nonempty slugs", file=sys.stderr)
         return 2
+    shadow_active = False
+    if candidates:
+        try:
+            shadow_active = relevance_shadow.active(relevance_shadow.DIRECTORY, datetime.now(UTC))
+        except (OSError, LockError, ValueError, RecursionError):
+            shadow_active = True
+            print(
+                "relevance-gate: cannot read or start the shadow window; "
+                "repair the shadow directory; low-fit-only rows still go to Sonnet",
+                file=sys.stderr,
+            )
+    shadow_batch = uuid4().hex if shadow_active else None
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = list(pool.map(lambda row: score(row, profile, criteria), candidates))
+        results = list(
+            pool.map(
+                lambda row: score(row, profile, criteria, shadow_batch=shadow_batch), candidates
+            )
+        )
     print(json.dumps(results, ensure_ascii=False))
     return 0
 
