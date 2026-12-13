@@ -36,10 +36,7 @@ def distribution(kind="core", chance=0.99):
 
 def answer(fit, kind="core", chance=0.99):
     return {
-        "fit": {
-            "type": "choice",
-            "probabilities": {"fit": fit, "poor_fit": 1 - fit, "unsure": 0.0},
-        },
+        "fit": {"type": "noul", "noul": fit},
         "kind": {
             "type": "choice",
             "choice": kind,
@@ -308,13 +305,13 @@ def fake_jev(gate, monkeypatch, body):
 def test_one_http_request_asks_both_questions_and_reads_the_environment(gate, monkeypatch):
     raw = json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
     calls = fake_jev(gate, monkeypatch, raw)
-    assert (
-        gate.ask_jev({"candidate": {"name": "Conference"}})["fit"]["probabilities"]["fit"] == 0.95
-    )
+    assert gate.ask_jev({"candidate": {"name": "Conference"}})["fit"]["noul"] == 0.95
     assert len(calls) == 1
     request, timeout = calls[0]
     assert request.get_header("Authorization") == "Bearer test-key"
-    assert set(json.loads(request.data)["questions"]) == {"fit", "kind"}
+    questions = json.loads(request.data)["questions"]
+    assert questions["fit"]["type"] == "noul"
+    assert questions["kind"]["type"] == "choice"
     assert b"test-key" not in request.data
     assert timeout == 30
 
@@ -441,11 +438,22 @@ def test_shadow_only_changes_low_fit_only_dismissals(
 
 def test_window_persists_and_expires_at_seven_days(gate, tmp_path):
     shadow = gate.relevance_shadow
-    start = datetime(2026, 12, 15, tzinfo=UTC)
+    start = datetime(2025, 12, 15, tzinfo=UTC)
     assert shadow.active(tmp_path, start)
     assert shadow.active(tmp_path, start + timedelta(days=7, microseconds=-1))
     assert not shadow.active(tmp_path, start + timedelta(days=7))
-    assert json.loads((tmp_path / "start.json").read_text()) == start.isoformat()
+    assert json.loads((tmp_path / "start.json").read_text()) == {
+        "schema_version": 1,
+        "started_at": start.isoformat(),
+    }
+
+
+def test_legacy_window_migrates_without_restarting(gate, tmp_path):
+    start = datetime(2025, 12, 15, tzinfo=UTC)
+    path = tmp_path / "start.json"
+    path.write_text(json.dumps(start.isoformat()))
+    assert not gate.relevance_shadow.active(tmp_path, start + timedelta(days=8))
+    assert json.loads(path.read_text()) == {"schema_version": 1, "started_at": start.isoformat()}
 
 
 def test_broken_window_preserves_sonnet_and_other_routes(gate, tmp_path, monkeypatch, capsys):
@@ -469,7 +477,7 @@ def test_record_and_read_only_report(gate, tmp_path, monkeypatch, capsys):
     directory = tmp_path / "shadow"
     args = ["--directory", str(directory)]
     assert shadow.main(["report", *args]) == 0
-    assert json.loads(capsys.readouterr().out)["agreement_rate"] is None
+    assert json.loads(capsys.readouterr().out)["calibration"] == "confounded"
     assert not directory.exists()
 
     scores = [
@@ -506,10 +514,10 @@ def test_record_and_read_only_report(gate, tmp_path, monkeypatch, capsys):
     }
     assert shadow.main(["report", *args]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result == {
-        "comparisons": {"agree": 2, "disagree": 1, "uncertain": 1, "missing": 1},
-        "agreement_rate": 2 / 3,
-    }
+    assert result["sonnet_dispositions"] == {"dismiss": 2, "open": 1, "uncertain": 1, "missing": 1}
+    assert result["calibration"] == "confounded"
+    assert "Interactive Sonnet" in result["calibration_reason"]
+    assert "agreement_rate" not in result
     assert {path.name: path.read_bytes() for path in directory.iterdir()} == before
 
 
@@ -605,12 +613,61 @@ def test_truncation_reports_utf8_json_budget_and_keeps_smaller_fields(gate):
         ((0.35, 0.35, 0.35), "core", "model", "invalid fit distribution"),
     ],
 )
-def test_choice_fit_routes_and_reasons(gate, values, kind, verdict, reason):
+def test_proposed_choice_fit_routes_for_replay(gate, values, kind, verdict, reason):
     response = answer(values[0], kind)
-    response["fit"]["probabilities"] = dict(zip(("fit", "poor_fit", "unsure"), values, strict=True))
-    result = gate.score({"slug": "edition"}, "profile", "criteria", ask=lambda state: response)
-    assert result["verdict"] == verdict
-    assert reason in result["reason"]
+    response["fit"] = {
+        "type": "choice",
+        "probabilities": dict(zip(("fit", "poor_fit", "unsure"), values, strict=True)),
+    }
+    if reason == "invalid fit distribution":
+        with pytest.raises(gate.JevUnavailable, match=reason):
+            gate.evaluate_answers(response, legacy=False)
+    else:
+        result = gate.evaluate_answers(response, legacy=False)
+        assert result["verdict"] == verdict
+        assert result["decision_reason"] == reason
+
+
+@pytest.mark.parametrize("same_url", [False, True])
+@pytest.mark.parametrize("kind", ["core", "off_topic"])
+def test_official_preview_survives_metadata_budget_and_truncation_routes_to_sonnet(
+    gate, same_url, kind
+):
+    cfp_url = "https://example.org/cfp"
+    candidate = {
+        "slug": "edition",
+        "website": cfp_url if same_url else "https://example.org",
+        "cfp_url": cfp_url,
+        "tags": ["j" * 4090],
+        "organizer": "o" * 4090,
+        "description": "d" * 4090,
+    }
+    field = "website_description" if same_url else "cfp_text"
+
+    def fetch(url):
+        return {"description": "In-person JVM track" if url == cfp_url else "Home page"}
+
+    def ask(state):
+        assert state["candidate"][field] == "In-person JVM track"
+        return answer(0.2, kind)
+
+    result = gate.score(candidate, "p", "c", ask=ask, fetch=fetch, shadow_batch="a" * 32)
+    assert result["evidence"][field] == "In-person JVM track"
+    assert "description" in result["evidence_status"]["truncated"]
+    assert result["verdict"] == "model"
+    assert "truncated evidence" in result["reason"]
+    assert "shadow" not in result
+
+
+def test_live_gate_falls_back_on_unapproved_choice_answer(gate):
+    response = answer(0.2)
+    response["fit"] = {
+        "type": "choice",
+        "probabilities": {"fit": 0.2, "poor_fit": 0.8, "unsure": 0},
+    }
+    result = gate.score({"slug": "edition"}, "p", "c", ask=lambda _: response)
+    assert result["verdict"] == "model"
+    assert "wrong question types" in result["reason"]
 
 
 def test_cfp_url_used_once_when_it_is_the_only_page(gate):
@@ -639,9 +696,11 @@ def test_website_text_clipping_is_visible(gate, monkeypatch):
 def test_replay_compares_recorded_responses_without_writes(tmp_path):
     path = tmp_path / "cases.jsonl"
     old = answer(0.2)
-    old["fit"] = {"type": "noul", "noul": 0.2}
     new = answer(0.2)
-    new["fit"]["probabilities"] = {"fit": 0.2, "poor_fit": 0.1, "unsure": 0.7}
+    new["fit"] = {
+        "type": "choice",
+        "probabilities": {"fit": 0.2, "poor_fit": 0.1, "unsure": 0.7},
+    }
     records = [
         {"slug": "flip", "old_answers": old, "new_answers": new},
         {"slug": "shadow", "old_answers": old, "new_answers": new, "shadow_active": True},

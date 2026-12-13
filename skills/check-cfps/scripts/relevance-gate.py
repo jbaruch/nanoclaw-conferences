@@ -4,13 +4,13 @@
 Input: stdin array of candidates with a nonempty slug. Extra fields are ignored.
 Reads the speaker profile and relevance criteria from the supplied local files.
 Fetches bounded public meta descriptions and visible page topics; existing descriptions
-and tags are also evidence. Two Choice questions share each Jev request.
+and tags are also evidence. A Noul and a Choice question share each Jev request.
 The feature's stdlib HTTP adapter makes one request per candidate. Its
 recorded probabilities determine the route; provider labels are not gates.
 
 Output: parallel JSON array of {slug, verdict: open|dismiss|model|preserve,
-reason, fit?, fit_choice?, fit_probabilities?, kind?, probabilities?, evidence?,
-evidence_status?, metadata_warning, shadow?}. The fit score is P(fit).
+reason, fit?, kind?, probabilities?, evidence?,
+evidence_status?, metadata_warning, shadow?}. The fit score is the Noul probability.
 Scores are run artifacts; callers persist only the existing status/bot_notes
 in CFP state. Low-fit-only dismissals carry a shadow marker during the first
 seven days and use the model route. The window is tracked separately.
@@ -41,7 +41,7 @@ from uuid import uuid4
 import relevance_shadow
 import website_meta
 from relevance_evidence import CFP_FIELDS, build_evidence
-from relevance_questions import QUESTIONS
+from relevance_questions import PROPOSED_QUESTIONS, QUESTIONS
 from state_lock import LockError
 
 # Renew monthly from /v1/models; rerun the labelled calibration before changing.
@@ -116,10 +116,10 @@ def probability(value) -> bool:
     return type(value) in (float, int) and 0 <= value <= 1 and math.isfinite(value)
 
 
-def check_distribution(values, question="kind") -> None:
+def check_distribution(values, question="kind", *, questions=QUESTIONS) -> None:
     if (
         not isinstance(values, dict)
-        or set(values) != set(QUESTIONS[question]["criteria"])
+        or set(values) != set(questions[question]["criteria"])
         or not all(probability(value) for value in values.values())
         or not math.isclose(sum(values.values()), 1.0, abs_tol=0.025)
     ):
@@ -173,10 +173,18 @@ def evaluate_answers(answers: dict, *, legacy: bool = False) -> dict:
     probabilities = answers["kind"]["probabilities"]
     if legacy:
         fit = answers["fit"]["noul"]
-        return {"verdict": route(fit, probabilities), "fit": fit, "probabilities": probabilities}
+        verdict = route(fit, probabilities)
+        return {
+            "verdict": verdict,
+            "decision_reason": "insufficient routing confidence"
+            if verdict == "model"
+            else "routing band met",
+            "fit": fit,
+            "probabilities": probabilities,
+        }
 
     fit_probabilities = answers["fit"]["probabilities"]
-    check_distribution(fit_probabilities, "fit")
+    check_distribution(fit_probabilities, "fit", questions=PROPOSED_QUESTIONS)
     fit = fit_probabilities["fit"]
     verdict = route(fit, probabilities)
     fit_choice = winner(fit_probabilities)
@@ -244,7 +252,7 @@ def score(
     context = {"evidence": evidence, "evidence_status": state["evidence_status"]}
     warning = "; ".join(dict.fromkeys(filter(None, (website.get("warning"), cfp.get("warning")))))
     try:
-        result = evaluate_answers((ask or ask_jev)(state))
+        result = evaluate_answers((ask or ask_jev)(state), legacy=True)
     except (JevUnavailable, KeyError, TypeError) as exc:
         return {
             "slug": slug,
@@ -256,12 +264,17 @@ def score(
             "metadata_warning": warning,
         }
     verdict = effective_verdict(result, shadow_active=bool(shadow_batch))
+    shadowed = verdict != result["verdict"]
+    if result["verdict"] == "dismiss" and state["evidence_status"]["truncated"]:
+        verdict = "model"
+        shadowed = False
+        result["decision_reason"] = "truncated evidence requires review"
     fit = result["fit"]
     probabilities = result["probabilities"]
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
     shadow = {}
-    if verdict != result["verdict"]:
+    if shadowed:
         shadow = {
             "shadow": {
                 "event": relevance_shadow.EVENT,

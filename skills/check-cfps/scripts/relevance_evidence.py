@@ -9,6 +9,9 @@ CANDIDATE_BYTES = 12 * 1024
 CONTEXT_BYTES = 16 * 1024
 CFP_FIELDS = ("cfp_tracks", "audience", "delivery_format")
 FIELDS = (
+    "cfp_text",
+    "website_description",
+    *CFP_FIELDS,
     "name",
     "city",
     "country",
@@ -17,12 +20,9 @@ FIELDS = (
     "source",
     "website",
     "cfp_url",
-    *CFP_FIELDS,
     "tags",
     "organizer",
     "description",
-    "cfp_text",
-    "website_description",
 )
 
 

@@ -19,40 +19,21 @@ Use each parallel result's `slug`, `verdict`, and `reason` as Step 6 directs.
 For a model case, pass its `evidence` and `evidence_status` to Sonnet 5.5
 or newer. Missing and truncated fields are reported by name. The gate records
 page warnings in `evidence_status` and summarizes them in `metadata_warning`.
-Service errors, malformed answers, a tied choice and either question's
-unsure choice go to Sonnet. The audience unsure option retains the output
-key `unknown`.
+Use the returned verdict for unavailable, ambiguous or incomplete results.
 
 The gate considers supplied edition metadata, event-site text
 (`website_description`), and text from a distinct CFP page (`cfp_text`).
-When the CFP URL is the only page or both URLs are identical, its preview
-appears once under `website_description`. Each page has a 15-second wall
-deadline, at most three redirects, and a 256 KiB HTML read limit. The parser
-extracts up to 4,096 normalized characters of descriptions, headings,
-paragraphs and list items. The JSON candidate object is capped at 12 KiB,
-with up to 4 KiB per value. Text is clipped at a character boundary and
-oversized structured values are omitted. The full profile and criteria are
-included up to 16 KiB each. These payload limits count JSON bytes after
-ASCII escaping.
+A shared event and CFP preview appears under `website_description`.
+`fit` is the suitability probability.
 
-`fit` is the probability of a suitable in-person submission. The output
-also carries `fit_choice`, `fit_probabilities`, and the existing audience
-scores. The 0.85 high-fit, 0.35 low-fit and 0.80 audience-mass cutoffs still
-apply. A fit-only dismissal requires at least 0.65 explicit poor-fit mass,
-the negative mass implied by the original binary threshold. The existing
-seven-day window sends those dismissals to Sonnet. A decisive off-topic or
-nondeveloper audience can independently trigger a dismissal after both
-questions resolve their choices.
-Read the helper docstring for the exit and probability contracts.
 The initial evaluation is recorded in `skills/check-cfps/references/jev-calibration.md`.
 
 The command supplies a non-secret OneCLI placeholder through the environment;
 the gateway injects the vaulted key. Outside NanoClaw, supply the real key
 through the process environment. Do not put it in the host project `.env`.
-Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
-(docstring, `route` and named constants);
-website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
-docstring and constants.
+See the docstrings and constants in `relevance-gate.py`,
+`relevance_evidence.py`, `website_meta.py` and `relevance_shadow.py` for
+routing, evidence budgets, retrieval limits and shadow timing.
 
 Scores and metadata stay in the run artifact. Persist only the existing
 `status` and `bot_notes` fields. The CFP record schema remains version 1;
@@ -81,13 +62,15 @@ future conferences.
 
 ## Dry-run question replay
 
-Before deploying the revised questions, record paired raw `answers` objects
-for each labelled edition using the same pinned Jev model. Use the legacy
-gate at `a3e44de` for the baseline and the current `build_evidence` and
-`ask_jev` functions for the revised question and evidence packet. Freeze site
-and CFP previews for collection. Call the classifier functions directly in
-the evaluation environment to avoid starting the production shadow window.
-Include false suppressions, incomplete metadata and service errors.
+The live gate uses the existing questions from
+[the Tier 3 decision](https://github.com/jbaruch/nanoclaw-conferences/issues/91#issuecomment-6215894169).
+The revised Choice questions in `relevance_questions.py` are for evaluation.
+Before deployment, obtain approval for the question and mapping and replay
+recorded real cases under the
+[Jev Standing Approval requirements](https://github.com/jbaruch/coding-policy/blob/9cbedfb6/skills/jev/references/question-quality.md#standing-approval).
+Record paired raw `answers` objects using the same pinned model and frozen
+page previews. Collect the revised answers in the evaluation environment. Include false suppressions, incomplete
+metadata and service errors.
 
 Write one JSONL object per case with `slug`, `old_answers` and
 `new_answers`. Record an unavailable response as JSON null. Set
@@ -100,27 +83,16 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/replay-relevance.py 
 
 The script reads only the recorded pairs. It emits one JSON object per case
 with each version's route, winning options and per-question confidences,
-plus `flipped` for a route change. Legacy fit confidence is the larger of
-Noul and its complement. Choice confidence is the largest recorded
-probability. Invalid and unavailable responses yield `model` with null
+plus `flipped` for a route change. Invalid and unavailable responses yield `model` with null
 confidence and a reason. Exit 0 means all rows were read, 1 means the file
 could not be read, and 2 means a malformed case envelope. On a malformed
 row, output for preceding rows is retained.
 
-## Seven-day low speaker-fit shadow
+## Low speaker-fit shadow
 
-The 2026-12-12 owner decision applies to the Jev 1.14 fit and
-audience questions. The first nonempty Tier 3 invocation starts a seven-day
-UTC interval per group. During that interval, a valid result with fit at or
-below 0.35 that would dismiss solely on fit goes to Sonnet and carries
-a `shadow` object with event `jev_cfp_low_fit_shadow`, Jev verdict
-`dismiss`, pinned model, and a batch ID shared by that invocation.
-The 0.80 irrelevant-mass rule still dismisses, including when fit is also
-low. Ties and unknown audiences still go to Sonnet through the regular
-fallback. At the interval boundary the low-fit route returns to its
-pre-shadow behavior. If the window cannot be read or initialized, add
-the stderr diagnostic to the run's policy warnings and continue using Sonnet
-for low-fit-only cases.
+Send rows carrying `shadow` to Sonnet. If the gate prints a shadow-window
+diagnostic, add it to the run's policy warnings and follow the returned
+verdicts.
 
 After Step 6 Sonnet reviews, run the recorder once before checkpointing the
 working set. Pass a stdin JSON object with `scores` (the original gate array)
@@ -135,21 +107,21 @@ warnings and continue applying Sonnet's decision.
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance_shadow.py record
 ```
 
-Run the read-only agreement report during or after the window.
+Run the read-only disposition report during or after the window.
 
 ```bash
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance_shadow.py report
 ```
 
-The report counts review observations, including repeat reviews of a slug.
-Agreement is Sonnet dismissals divided by Sonnet opens plus dismissals.
-Uncertain and missing reviews have separate counts. With no definitive
-reviews, the rate is JSON null. Both commands exit 0 on success, 1 on a
-storage error, or 2 on malformed data. They leave CFP state alone.
+The report counts Sonnet's `open`, `dismiss`, `uncertain` and `missing`
+dispositions, including repeat reviews of a slug. It marks calibration
+confounded because instructions and evidence differ. Interactive Sonnet
+can gather additional evidence. See the shadow script docstring for exit codes.
 
 The skill owns `/workspace/group/state/cfp-relevance-shadow-v1/`. Its
-`start.json` stores the UTC start as an ISO timestamp string. The gate
-initializes it under a sibling advisory lock. Each atomically published
+`start.json` stores an object with `schema_version: 1` and `started_at`, an
+ISO timestamp with timezone. The gate migrates legacy timestamp strings
+without resetting the start. It initializes it under a sibling advisory lock. Each atomically published
 `batch-*.json` is an array of records with `event`, `schema_version: 1`,
 `slug`, `model`, `jev`, and `sonnet`. Only those fields are retained.
 Retrying the recorder with the same gate result replaces that batch atomically.

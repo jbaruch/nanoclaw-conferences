@@ -46,21 +46,25 @@ def active(directory: Path, now: datetime) -> bool:
     with locked(path):
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(value, str):
-                raise ValueError("invalid shadow start")
-            started = datetime.fromisoformat(value)
         except FileNotFoundError:
-            started = now
-            write_json(directory, now.isoformat(), path.name)
+            value = now.isoformat()
+        if isinstance(value, str):
+            timestamp = value
+        elif (
+            isinstance(value, dict)
+            and type(value.get("schema_version")) is int
+            and value["schema_version"] == 1
+            and isinstance(value.get("started_at"), str)
+        ):
+            timestamp = value["started_at"]
+        else:
+            raise ValueError("invalid shadow start")
+        started = datetime.fromisoformat(timestamp)
         if started.tzinfo is None or started > now:
             raise ValueError("invalid shadow start")
+        if isinstance(value, str):
+            write_json(directory, {"schema_version": 1, "started_at": timestamp}, path.name)
         return now < started + DURATION
-
-
-def comparison(sonnet: str) -> str:
-    return {"dismiss": "agree", "open": "disagree", "uncertain": "uncertain", "missing": "missing"}[
-        sonnet
-    ]
 
 
 def record(directory: Path, payload) -> int:
@@ -120,7 +124,7 @@ def record(directory: Path, payload) -> int:
 
 
 def report(directory: Path) -> dict:
-    counts: Counter[str] = Counter(dict.fromkeys(("agree", "disagree", "uncertain", "missing"), 0))
+    counts: Counter[str] = Counter(dict.fromkeys(sorted(OUTCOMES | {"missing"}), 0))
     try:
         batches = list(directory.iterdir())
     except FileNotFoundError:
@@ -141,11 +145,14 @@ def report(directory: Path) -> dict:
                 or row["sonnet"] not in OUTCOMES | {"missing"}
             ):
                 raise ValueError("invalid stored decision")
-            counts[comparison(row["sonnet"])] += 1
-    decided = counts["agree"] + counts["disagree"]
+            counts[row["sonnet"]] += 1
     return {
-        "comparisons": counts,
-        "agreement_rate": counts["agree"] / decided if decided else None,
+        "sonnet_dispositions": counts,
+        "calibration": "confounded",
+        "calibration_reason": (
+            "Different instructions and evidence. "
+            "Interactive Sonnet can research additional evidence."
+        ),
     }
 
 
