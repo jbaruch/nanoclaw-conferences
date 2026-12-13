@@ -724,7 +724,65 @@ def test_replay_compares_recorded_responses_without_writes(tmp_path):
     assert list(tmp_path.iterdir()) == [path] and path.read_text() == original
 
 
-@pytest.mark.parametrize("content,exit_code", [(None, 1), ('{"slug":"bad"}\n', 2)])
+@pytest.mark.parametrize("shadow_active", [False, True])
+@pytest.mark.parametrize("evidence_truncated", [False, True])
+@pytest.mark.parametrize("proposed_abstains", [False, True])
+def test_replay_matches_live_truncation_override(
+    gate, tmp_path, shadow_active, evidence_truncated, proposed_abstains
+):
+    old = answer(0.2, "off_topic")
+    new = answer(0.2, "off_topic")
+    new["fit"] = {
+        "type": "choice",
+        "probabilities": {
+            "fit": 0.2,
+            "poor_fit": 0.1 if proposed_abstains else 0.7,
+            "unsure": 0.7 if proposed_abstains else 0.1,
+        },
+    }
+    live = gate.score(
+        {"slug": "edition", "website": "https://example.org"},
+        "p",
+        "c",
+        ask=lambda _: old,
+        fetch=lambda _: {"description": "CFP", "truncated": evidence_truncated},
+        shadow_batch="a" * 32 if shadow_active else None,
+    )
+    path = tmp_path / "cases.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "slug": "edition",
+                "old_answers": old,
+                "new_answers": new,
+                "shadow_active": shadow_active,
+                "evidence_truncated": evidence_truncated,
+            }
+        )
+        + "\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    replay = json.loads(result.stdout)
+    expected_live = "model" if evidence_truncated else "dismiss"
+    expected_proposed = "model" if evidence_truncated or proposed_abstains else "dismiss"
+    assert replay["old"]["verdict"] == live["verdict"] == expected_live
+    assert replay["new"]["verdict"] == expected_proposed
+    assert replay["flipped"] == (expected_live != expected_proposed)
+
+
+@pytest.mark.parametrize(
+    "content,exit_code",
+    [
+        (None, 1),
+        ('{"slug":"bad"}\n', 2),
+        ('{"slug":"bad","old_answers":null,"new_answers":null,"evidence_truncated":1}\n', 2),
+    ],
+)
 def test_replay_input_failures(tmp_path, content, exit_code):
     path = tmp_path / "cases.jsonl"
     if content is not None:

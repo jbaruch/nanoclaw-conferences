@@ -2,7 +2,7 @@
 
 # CFP relevance v1 uses the existing Noul fit and Choice audience questions.
 # https://github.com/jbaruch/nanoclaw-conferences/issues/91#issuecomment-6215894169
-# Standing Approval: https://github.com/jbaruch/coding-policy/blob/9cbedfb6/skills/jev/references/question-quality.md#standing-approval
+# Standing Approval: https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#standing-approval
 QUESTIONS = {
     "fit": {
         "type": "noul",

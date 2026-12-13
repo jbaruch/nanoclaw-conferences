@@ -2,8 +2,9 @@
 """Compare recorded old and new Jev responses without network or state changes.
 
 Each JSONL row contains slug, old_answers (Noul + Choice), new_answers
-(two Choices), and optional shadow_active (boolean). Use null for an unavailable
-response. See references/jev-relevance.md for recording and output details.
+(two Choices), and optional shadow_active and evidence_truncated booleans.
+Both flags default to false. Use null for an unavailable response.
+See references/jev-relevance.md for recording and output details.
 """
 
 import argparse
@@ -16,7 +17,7 @@ sys.dont_write_bytecode = True
 gate = importlib.import_module("relevance-gate")
 
 
-def summarize(answers, *, legacy: bool, shadow_active: bool) -> dict:
+def summarize(answers, *, legacy: bool, shadow_active: bool, evidence_truncated: bool) -> dict:
     if answers is None:
         return {"verdict": "model", "confidence": None, "reason": "unavailable"}
     try:
@@ -32,7 +33,9 @@ def summarize(answers, *, legacy: bool, shadow_active: bool) -> dict:
     fit_confidence = max(fit, 1 - fit) if legacy else max(result["fit_probabilities"].values())
     kind_probabilities = result["probabilities"]
     return {
-        "verdict": gate.effective_verdict(result, shadow_active=shadow_active),
+        "verdict": gate.effective_verdict(
+            result, shadow_active=shadow_active, evidence_truncated=evidence_truncated
+        ),
         "confidence": {"fit": fit_confidence, "kind": max(kind_probabilities.values())},
         "fit_choice": fit_choice,
         "kind_choice": gate.winner(kind_probabilities),
@@ -50,10 +53,23 @@ def main(argv=None) -> int:
                 record = json.loads(line)
                 slug = record["slug"]
                 shadow_active = record.get("shadow_active", False)
-                if not isinstance(slug, str) or not slug or not isinstance(shadow_active, bool):
-                    raise ValueError("invalid slug or shadow flag")
-                old = summarize(record["old_answers"], legacy=True, shadow_active=shadow_active)
-                new = summarize(record["new_answers"], legacy=False, shadow_active=shadow_active)
+                evidence_truncated = record.get("evidence_truncated", False)
+                if not isinstance(slug, str) or not slug:
+                    raise ValueError("invalid slug")
+                if not isinstance(shadow_active, bool) or not isinstance(evidence_truncated, bool):
+                    raise ValueError("invalid routing flag")
+                old = summarize(
+                    record["old_answers"],
+                    legacy=True,
+                    shadow_active=shadow_active,
+                    evidence_truncated=evidence_truncated,
+                )
+                new = summarize(
+                    record["new_answers"],
+                    legacy=False,
+                    shadow_active=shadow_active,
+                    evidence_truncated=evidence_truncated,
+                )
                 print(
                     json.dumps(
                         {

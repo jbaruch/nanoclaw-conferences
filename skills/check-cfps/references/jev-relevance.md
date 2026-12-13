@@ -66,8 +66,10 @@ The live gate uses the existing questions from
 [the Tier 3 decision](https://github.com/jbaruch/nanoclaw-conferences/issues/91#issuecomment-6215894169).
 The revised Choice questions in `relevance_questions.py` are for evaluation.
 Before deployment, obtain approval for the question and mapping and replay
-recorded real cases under the
-[Jev Standing Approval requirements](https://github.com/jbaruch/coding-policy/blob/9cbedfb6/skills/jev/references/question-quality.md#standing-approval).
+recorded real cases under Jev's
+[Standing Approval](https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#standing-approval)
+and [Replay and Audit](https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#replay-and-audit)
+requirements.
 Record paired raw `answers` objects using the same pinned model and frozen
 page previews. Collect the revised answers in the evaluation environment. Include false suppressions, incomplete
 metadata and service errors.
@@ -75,7 +77,8 @@ metadata and service errors.
 Write one JSONL object per case with `slug`, `old_answers` and
 `new_answers`. Record an unavailable response as JSON null. Set
 `shadow_active` to true to compare the effective routes during the shadow
-window. The default is false.
+window. Set `evidence_truncated` to true when the shared packet has any
+fields listed in `evidence_status.truncated`. Both flags default to false.
 
 ```bash
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/replay-relevance.py recorded-cases.jsonl

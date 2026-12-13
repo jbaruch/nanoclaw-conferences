@@ -212,11 +212,10 @@ def evaluate_answers(answers: dict, *, legacy: bool = False) -> dict:
     }
 
 
-def effective_verdict(result: dict, *, shadow_active: bool) -> str:
-    if (
-        shadow_active
-        and result["verdict"] == "dismiss"
-        and irrelevant_mass(result["probabilities"]) < KIND_PROBABILITY
+def effective_verdict(result: dict, *, shadow_active: bool, evidence_truncated: bool) -> str:
+    if result["verdict"] == "dismiss" and (
+        evidence_truncated
+        or (shadow_active and irrelevant_mass(result["probabilities"]) < KIND_PROBABILITY)
     ):
         return "model"
     return result["verdict"]
@@ -263,18 +262,19 @@ def score(
             **context,
             "metadata_warning": warning,
         }
-    verdict = effective_verdict(result, shadow_active=bool(shadow_batch))
-    shadowed = verdict != result["verdict"]
-    if result["verdict"] == "dismiss" and state["evidence_status"]["truncated"]:
-        verdict = "model"
-        shadowed = False
+    evidence_truncated = bool(state["evidence_status"]["truncated"])
+    verdict = effective_verdict(
+        result, shadow_active=bool(shadow_batch), evidence_truncated=evidence_truncated
+    )
+    redirected = verdict != result["verdict"]
+    if redirected and evidence_truncated:
         result["decision_reason"] = "truncated evidence requires review"
     fit = result["fit"]
     probabilities = result["probabilities"]
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
     shadow = {}
-    if shadowed:
+    if redirected and not evidence_truncated:
         shadow = {
             "shadow": {
                 "event": relevance_shadow.EVENT,
