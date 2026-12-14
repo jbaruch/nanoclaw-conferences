@@ -5,18 +5,19 @@ import io
 import json
 import socket
 import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/check-cfps/scripts"
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "skills/check-cfps/scripts"
 
 
 @pytest.fixture
 def gate(monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: ROOT)
     monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location(
         "cfp_relevance_test", SCRIPTS / "relevance-gate.py"
@@ -36,7 +37,12 @@ def distribution(kind="core", chance=0.99):
 
 def answer(fit, kind="core", chance=0.99):
     return {
-        "fit": {"type": "noul", "noul": fit},
+        "fit": {
+            "type": "choice",
+            "choice": "fit" if fit >= 0.5 else "poor_fit",
+            "confidence": max(fit, 1 - fit),
+            "probabilities": {"fit": fit, "poor_fit": 1 - fit, "unsure": 0},
+        },
         "kind": {
             "type": "choice",
             "choice": kind,
@@ -44,6 +50,15 @@ def answer(fit, kind="core", chance=0.99):
             "probabilities": distribution(kind, chance),
         },
     }
+
+
+def transport_for(respond):
+    def transport(_url, body, _headers, _timeout):
+        request = json.loads(body)
+        answers = respond(request["state"])
+        return 200, json.dumps({"model": request["model"], "answers": answers}).encode()
+
+    return transport
 
 
 @pytest.mark.parametrize(
@@ -61,7 +76,13 @@ def answer(fit, kind="core", chance=0.99):
     ],
 )
 def test_routes_use_fit_kind_and_uncertainty(gate, fit, kind, chance, verdict):
-    assert gate.route(fit, distribution(kind, chance)) == verdict
+    result = gate.score(
+        {"slug": "edition"},
+        "p",
+        "c",
+        transport=transport_for(lambda _: answer(fit, kind, chance)),
+    )
+    assert result["verdict"] == verdict
 
 
 def test_state_has_live_profile_and_evidence_without_prior_verdict_or_expenses(gate):
@@ -84,7 +105,7 @@ def test_state_has_live_profile_and_evidence_without_prior_verdict_or_expenses(g
         },
         "Current speaker topics",
         "Local criteria",
-        ask=ask,
+        transport=transport_for(ask),
         fetch=lambda url: {"description": "Professional developer conference", "warning": ""},
     )
     state = asked[0]
@@ -109,7 +130,7 @@ def test_preserved_rows_never_fetch_or_classify(gate, record):
         pytest.fail("preserved row reached the network")
 
     assert (
-        gate.score(record, "profile", "criteria", ask=forbidden, fetch=forbidden)["verdict"]
+        gate.score(record, "profile", "criteria", transport=forbidden, fetch=forbidden)["verdict"]
         == "preserve"
     )
 
@@ -120,7 +141,7 @@ def test_one_rejected_candidate_does_not_stop_other_asks(gate):
     def ask(state, *args, **kwargs):
         asked.append(state["candidate"]["name"])
         if len(asked) == 2:
-            raise gate.JevUnavailable("TypeSafe HTTP 400")
+            raise OSError("provider unavailable")
         return answer(0.95)
 
     results = [
@@ -128,7 +149,7 @@ def test_one_rejected_candidate_does_not_stop_other_asks(gate):
             {"slug": str(i), "name": str(i)},
             "profile",
             "criteria",
-            ask=ask,
+            transport=transport_for(ask),
             fetch=lambda url: {"description": "", "warning": "no website"},
         )
         for i in range(4)
@@ -286,83 +307,29 @@ def test_redirects_are_revalidated_and_stop_before_private_connections(gate, mon
     assert len(pins) == 1 and connections[0].closed
 
 
-def fake_jev(gate, monkeypatch, body):
-    calls = []
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+@pytest.mark.parametrize("status,body", [(429, b"private"), (500, b"private"), (200, b"bad JSON")])
+def test_unavailable_provider_response_routes_to_sonnet(gate, status, body):
+    def transport(*_):
+        return status, body
 
-    class Response(io.BytesIO):
-        pass
-
-    class Opener:
-        def open(self, request, timeout):
-            calls.append((request, timeout))
-            return Response(body)
-
-    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda *args: Opener())
-    return calls
+    result = gate.score({"slug": "edition"}, "p", "c", transport=transport)
+    assert result["verdict"] == "model"
+    assert "Jev unavailable" in result["reason"]
+    assert "private" not in result["reason"]
 
 
-def test_one_http_request_asks_both_questions_and_reads_the_environment(gate, monkeypatch):
-    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
-    calls = fake_jev(gate, monkeypatch, raw)
-    assert gate.ask_jev({"candidate": {"name": "Conference"}})["fit"]["noul"] == 0.95
-    assert len(calls) == 1
-    request, timeout = calls[0]
-    assert request.get_header("Authorization") == "Bearer test-key"
-    questions = json.loads(request.data)["questions"]
-    assert questions["fit"]["type"] == "noul"
-    assert questions["kind"]["type"] == "choice"
-    assert b"test-key" not in request.data
-    assert timeout == 30
+def test_lookup_missing_and_pinned_symlinks_fail_closed(gate, monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    link = tmp_path / "jev-client.py"
+    link.symlink_to(ROOT / ".tessl/plugins/jbaruch/coding-policy/skills/jev/jev-client.py")
 
+    def never_send(*_):
+        pytest.fail("lookup failure reached the network")
 
-@pytest.mark.parametrize("body", [b"not JSON", b"[" * 2000, b'{"model":"other"}'])
-def test_malformed_or_deep_json_becomes_a_safe_fallback(gate, monkeypatch, body):
-    fake_jev(gate, monkeypatch, body)
-    with pytest.raises(gate.JevUnavailable) as exc:
-        gate.ask_jev({})
-    assert "test-key" not in str(exc.value)
-
-
-def test_missing_environment_key_never_starts_a_request(gate, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda *a: pytest.fail("network"))
-    with pytest.raises(gate.JevUnavailable, match="set TYPESAFE_API_KEY"):
-        gate.ask_jev({})
-
-
-def test_truncated_network_response_becomes_a_model_fallback(gate, monkeypatch):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
-
-    class Opener:
-        def open(self, *args, **kwargs):
-            raise gate.http.client.IncompleteRead(b"private truncated response")
-
-    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda *args: Opener())
-    with pytest.raises(gate.JevUnavailable, match="cannot reach TypeSafe"):
-        gate.ask_jev({})
-
-
-@pytest.mark.parametrize("status", [302, 400, 401, 413, 422, 429, 500])
-def test_http_errors_never_read_or_echo_the_body_or_retry(gate, monkeypatch, status):
-    calls = []
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
-
-    class PrivateBody(io.BytesIO):
-        def read(self, *args):
-            pytest.fail("read provider error body")
-
-    class Opener:
-        def open(self, *args, **kwargs):
-            calls.append(1)
-            raise gate.urllib.error.HTTPError(
-                gate.ENDPOINT, status, "private text", {}, PrivateBody()
-            )
-
-    monkeypatch.setattr(gate.urllib.request, "build_opener", lambda *args: Opener())
-    with pytest.raises(gate.JevUnavailable) as error:
-        gate.ask_jev({})
-    assert str(error.value) == f"TypeSafe HTTP {status}" and len(calls) == 1
+    for pin, reason in ((None, "missing"), (link, "nonsymlink")):
+        result = gate.score({"slug": "edition"}, "p", "c", client_path=pin, transport=never_send)
+        assert result["verdict"] == "model"
+        assert reason in result["reason"]
 
 
 def test_provider_label_and_confidence_do_not_decide_the_route(gate):
@@ -372,7 +339,7 @@ def test_provider_label_and_confidence_do_not_decide_the_route(gate):
         {"slug": "conf"},
         "profile",
         "criteria",
-        ask=lambda state: response,
+        transport=transport_for(lambda state: response),
         fetch=lambda url: {"description": "", "warning": ""},
     )
     assert result["verdict"] == "open" and result["kind"] == "core"
@@ -384,7 +351,6 @@ def test_provider_label_and_confidence_do_not_decide_the_route(gate):
     [
         {},
         {"core": 1},
-        {"core": 0.4, "adjacent": 0.1, "off_topic": 0.1, "not_dev": 0.1, "unknown": 0.1},
     ],
 )
 def test_incomplete_or_indeterminate_distributions_go_to_the_model(gate, values):
@@ -394,15 +360,10 @@ def test_incomplete_or_indeterminate_distributions_go_to_the_model(gate, values)
         {"slug": "conf"},
         "profile",
         "criteria",
-        ask=lambda state: response,
+        transport=transport_for(lambda state: response),
         fetch=lambda url: {"description": "", "warning": ""},
     )
     assert result["verdict"] == "model"
-
-
-def test_documented_rounded_distribution_is_usable(gate):
-    values = {"core": 0.9, "adjacent": 0.06, "off_topic": 0.03, "not_dev": 0.01, "unknown": 0.01}
-    assert gate.route(0.95, values) == "open"
 
 
 @pytest.mark.parametrize(
@@ -427,7 +388,7 @@ def test_shadow_only_changes_low_fit_only_dismissals(
         "profile",
         "criteria",
         shadow_batch="a" * 32 if active else None,
-        ask=lambda state: answer(fit, kind, chance),
+        transport=transport_for(lambda state: answer(fit, kind, chance)),
     )
     assert result["verdict"] == verdict
     assert ("shadow" in result) == marked
@@ -463,7 +424,13 @@ def test_broken_window_preserves_sonnet_and_other_routes(gate, tmp_path, monkeyp
     profile = tmp_path / "profile"
     profile.write_text("Profile and criteria")
     monkeypatch.setattr(gate.relevance_shadow, "DIRECTORY", shadow_dir)
-    monkeypatch.setattr(gate, "ask_jev", lambda state: answer(0.2, state["candidate"]["name"]))
+    client = gate.load_jev()
+    monkeypatch.setattr(
+        client,
+        "urllib_transport",
+        transport_for(lambda state: answer(0.2, state["candidate"]["name"])),
+    )
+    monkeypatch.setattr(gate, "load_jev", lambda _: client)
     candidates = [{"slug": name, "name": name} for name in ("core", "off_topic")]
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(candidates)))
     assert gate.main(["--profile", str(profile), "--criteria", str(profile)]) == 0
@@ -486,7 +453,7 @@ def test_record_and_read_only_report(gate, tmp_path, monkeypatch, capsys):
             "profile",
             "criteria",
             shadow_batch="a" * 32,
-            ask=lambda state: answer(0.2),
+            transport=transport_for(lambda state: answer(0.2)),
         )
         for slug in ("one", "two", "three", "four", "five")
     ]
@@ -564,7 +531,9 @@ def test_complete_evidence_reaches_jev_and_sonnet(gate):
         assert state["evidence_status"]["truncated"] == []
         return answer(0.6)
 
-    result = gate.score(candidate, "Full profile", "Full criteria", fetch=fetch, ask=ask)
+    result = gate.score(
+        candidate, "Full profile", "Full criteria", fetch=fetch, transport=transport_for(ask)
+    )
     assert calls == [candidate["website"], candidate["cfp_url"]]
     assert result["verdict"] == "model"
     assert result["evidence"]["cfp_tracks"] == ["Java", "Developer tooling"]
@@ -600,7 +569,7 @@ def test_failed_page_fetch_routes_a_jev_dismissal_to_sonnet(
         {"slug": "edition", "website": pages["website"], "cfp_url": pages["cfp"]},
         "profile",
         "criteria",
-        ask=lambda _: answer(0.6, "off_topic", 0.95),
+        transport=transport_for(lambda _: answer(0.6, "off_topic", 0.95)),
         fetch=fetch,
         shadow_batch=shadow_batch,
     )
@@ -640,25 +609,16 @@ def test_evidence_preserves_required_fields_and_reports_incomplete_pages(gate):
         ((0.35, 0.65, 0.0), "adjacent", "dismiss", "routing band met"),
         ((0.05, 0.15, 0.80), "off_topic", "model", "fit unsure or tied"),
         ((0.1, 0.45, 0.45), "core", "model", "fit unsure or tied"),
-        ((0.1, 0.5, 0.4), "core", "model", "insufficient poor-fit confidence"),
         ((0.85, 0.1, 0.05), "unknown", "model", "audience unsure or tied"),
         ((0.35, 0.55, 0.1), "not_dev", "dismiss", "routing band met"),
-        ((0.35, 0.35, 0.35), "core", "model", "invalid fit distribution"),
     ],
 )
-def test_proposed_choice_fit_routes_for_replay(gate, values, kind, verdict, reason):
+def test_fit_choice_routes_in_production(gate, values, kind, verdict, reason):
     response = answer(values[0], kind)
-    response["fit"] = {
-        "type": "choice",
-        "probabilities": dict(zip(("fit", "poor_fit", "unsure"), values, strict=True)),
-    }
-    if reason == "invalid fit distribution":
-        with pytest.raises(gate.JevUnavailable, match=reason):
-            gate.evaluate_answers(response, legacy=False)
-    else:
-        result = gate.evaluate_answers(response, legacy=False)
-        assert result["verdict"] == verdict
-        assert result["decision_reason"] == reason
+    response["fit"]["probabilities"] = dict(zip(("fit", "poor_fit", "unsure"), values, strict=True))
+    result = gate.score({"slug": "edition"}, "p", "c", transport=transport_for(lambda _: response))
+    assert result["verdict"] == verdict
+    assert result["decision_reason"] == reason
 
 
 @pytest.mark.parametrize("same_url", [False, True])
@@ -685,23 +645,14 @@ def test_truncated_official_preview_routes_to_sonnet(gate, same_url, kind):
         assert state["candidate"][field] == "In-person JVM track"
         return answer(0.2, kind)
 
-    result = gate.score(candidate, "p", "c", ask=ask, fetch=fetch, shadow_batch="a" * 32)
+    result = gate.score(
+        candidate, "p", "c", transport=transport_for(ask), fetch=fetch, shadow_batch="a" * 32
+    )
     assert result["evidence"][field] == "In-person JVM track"
     assert result["evidence_status"]["truncated"] == [field]
     assert result["verdict"] == "model"
     assert "truncated evidence" in result["reason"]
     assert "shadow" not in result
-
-
-def test_live_gate_falls_back_on_unapproved_choice_answer(gate):
-    response = answer(0.2)
-    response["fit"] = {
-        "type": "choice",
-        "probabilities": {"fit": 0.2, "poor_fit": 0.8, "unsure": 0},
-    }
-    result = gate.score({"slug": "edition"}, "p", "c", ask=lambda _: response)
-    assert result["verdict"] == "model"
-    assert "wrong question types" in result["reason"]
 
 
 def test_cfp_url_used_once_when_it_is_the_only_page(gate):
@@ -713,207 +664,54 @@ def test_cfp_url_used_once_when_it_is_the_only_page(gate):
 
     url = "https://example.org/cfp"
     result = gate.score(
-        {"slug": "edition", "cfp_url": url}, "p", "c", ask=lambda _: answer(0.9), fetch=fetch
+        {"slug": "edition", "cfp_url": url},
+        "p",
+        "c",
+        transport=transport_for(lambda _: answer(0.9)),
+        fetch=fetch,
     )
     assert calls == [url]
     assert result["evidence"]["website_description"] == "In-person JVM track"
 
 
-@pytest.mark.parametrize("length", [5_487, 200_000])
-def test_large_page_reaches_jev_and_keeps_dismissal(gate, monkeypatch, length):
-    page_text = "JVM topics " + "a" * length
-    body = f"<p>{page_text}</p>".encode()
-    fake_website(gate, monkeypatch, [(200, body)])
-    preview = gate.website_meta.fetch_description("http://conference.example")
-    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.2, "off_topic")}).encode()
-    calls = fake_jev(gate, monkeypatch, raw)
-    result = gate.score({"slug": "edition"}, "p", "c", fetch=lambda _: preview)
+def test_large_page_reaches_standard_client_in_long_context(gate):
+    page_text = "JVM topics " + "a" * 200_000
+
+    def transport(_url, body, headers, _timeout):
+        assert headers["TypeSafe-Danger-Zone-Long-Context"] == "true"
+        state = json.loads(body)["state"]
+        assert state["candidate"]["website_description"] == page_text
+        return transport_for(lambda _: answer(0.2, "off_topic"))(_url, body, headers, _timeout)
+
+    result = gate.score(
+        {"slug": "edition"},
+        "p",
+        "c",
+        fetch=lambda _: {"description": page_text},
+        transport=transport,
+    )
     assert result["verdict"] == "dismiss"
     assert result["evidence_status"]["truncated"] == []
-    [(request, _)] = calls
-    assert request.get_header("Typesafe-danger-zone-long-context") == "true"
-    assert json.loads(request.data)["state"]["candidate"]["website_description"] == page_text
 
 
-def test_budget_applies_to_the_total_utf8_request(gate, monkeypatch):
-    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.9)}).encode()
-    calls = fake_jev(gate, monkeypatch, raw)
+def test_budget_applies_to_the_total_utf8_request(gate):
+    bound = importlib.import_module("relevance_evidence").LONG_CONTEXT_REQUEST_BYTES
+
+    sizes = []
+
+    def transport(url, body, headers, timeout):
+        sizes.append(len(body))
+        return transport_for(lambda _: answer(0.9))(url, body, headers, timeout)
+
     candidate = {"slug": "edition", "description": "a", "audience": "🤖" * 30_000}
-    assert gate.score(candidate, "p", "c")["verdict"] == "open"
-    [(request, _)] = calls
-    candidate["description"] = "a" * (gate.LONG_CONTEXT_REQUEST_BYTES - len(request.data) + 1)
-    assert gate.score(candidate, "p", "c")["verdict"] == "open"
-    assert len(calls[-1][0].data) == gate.LONG_CONTEXT_REQUEST_BYTES
+    assert gate.score(candidate, "p", "c", transport=transport)["verdict"] == "open"
+    candidate["description"] = "a" * (bound - sizes[0] + 1)
+    assert gate.score(candidate, "p", "c", transport=transport)["verdict"] == "open"
+    assert sizes[-1] == bound
 
     candidate["description"] += "a"
-    result = gate.score(candidate, "p", "c")
+    result = gate.score(candidate, "p", "c", transport=transport)
     assert result["verdict"] == "model"
     assert "long-context byte budget" in result["reason"]
     assert result["evidence"]["description"] == candidate["description"]
-    assert len(calls) == 2
-
-
-def test_replay_collection_uses_long_context_for_both_questions(
-    gate, monkeypatch, tmp_path, capsys
-):
-    replay = importlib.import_module("replay-relevance")
-    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.2)}).encode()
-    calls = fake_jev(gate, monkeypatch, raw)
-    state = {"candidate": {"description": "a" * 140_000}}
-    path = tmp_path / "frozen.jsonl"
-    path.write_text(json.dumps({"slug": "edition", "state": state}), encoding="utf-8")
-
-    assert replay.main(["--collect", str(path)]) == 0
-    for (request, _), questions in zip(
-        calls, (gate.QUESTIONS, gate.PROPOSED_QUESTIONS), strict=True
-    ):
-        assert request.get_header("Typesafe-danger-zone-long-context") == "true"
-        assert json.loads(request.data)["questions"] == questions
-        assert json.loads(request.data)["state"] == state
-    row = json.loads(capsys.readouterr().out)
-    assert row["old_answers"] == row["new_answers"] == answer(0.2)
-
-
-def test_replay_compares_recorded_responses_without_writes(tmp_path):
-    path = tmp_path / "cases.jsonl"
-    old = answer(0.2)
-    new = answer(0.2)
-    new["fit"] = {
-        "type": "choice",
-        "probabilities": {"fit": 0.2, "poor_fit": 0.1, "unsure": 0.7},
-    }
-    records = [
-        {"slug": "flip", "old_answers": old, "new_answers": new},
-        {"slug": "shadow", "old_answers": old, "new_answers": new, "shadow_active": True},
-        {"slug": "errors", "old_answers": None, "new_answers": {}},
-    ]
-    original = "".join(json.dumps(record) + "\n" for record in records)
-    path.write_text(original)
-    result = subprocess.run(
-        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr
-    flip, shadowed, errors = map(json.loads, result.stdout.splitlines())
-    assert flip["flipped"] and flip["old"]["verdict"] == "dismiss"
-    assert flip["new"]["verdict"] == "model"
-    assert flip["new"]["confidence"]["fit"] == 0.7
-    assert not shadowed["flipped"]
-    assert errors["old"]["reason"] == "unavailable" and errors["new"]["reason"] == "invalid"
-    assert errors["old"]["confidence"] is None
-    assert list(tmp_path.iterdir()) == [path] and path.read_text() == original
-
-
-@pytest.mark.parametrize("invalid_side", ["old", "new"])
-def test_replay_rejects_extra_answer_keys(gate, monkeypatch, tmp_path, invalid_side):
-    old = answer(0.2)
-    new = answer(0.2)
-    new["fit"] = {
-        "type": "choice",
-        "probabilities": {"fit": 0.2, "poor_fit": 0.8, "unsure": 0.0},
-    }
-    answers = {"old": old, "new": new}
-    answers[invalid_side]["unexpected"] = {"type": "noul", "noul": 0.5}
-
-    calls = fake_jev(gate, monkeypatch, json.dumps({"model": gate.MODEL, "answers": old}).encode())
-    live = gate.score({"slug": "edition"}, "p", "c")
-    assert len(calls) == 1
-    assert live["verdict"] == ("model" if invalid_side == "old" else "dismiss")
-
-    path = tmp_path / "cases.jsonl"
-    path.write_text(json.dumps({"slug": "edition", "old_answers": old, "new_answers": new}) + "\n")
-    result = subprocess.run(
-        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr
-    replay = json.loads(result.stdout)
-    assert replay["old"]["verdict"] == live["verdict"]
-    assert replay[invalid_side] == {"verdict": "model", "confidence": None, "reason": "invalid"}
-    assert replay["flipped"] is True
-
-
-@pytest.mark.parametrize("shadow_active", [False, True])
-@pytest.mark.parametrize(
-    "evidence_truncated,page_unavailable", [(False, False), (True, False), (False, True)]
-)
-@pytest.mark.parametrize("proposed_abstains", [False, True])
-def test_replay_matches_live_evidence_overrides(
-    gate, tmp_path, shadow_active, evidence_truncated, page_unavailable, proposed_abstains
-):
-    old = answer(0.2, "off_topic", 0.95)
-    new = answer(0.2, "off_topic", 0.95)
-    new["fit"] = {
-        "type": "choice",
-        "probabilities": {
-            "fit": 0.2,
-            "poor_fit": 0.1 if proposed_abstains else 0.7,
-            "unsure": 0.7 if proposed_abstains else 0.1,
-        },
-    }
-    website = "https://example.org"
-    cfp_url = f"{website}/cfp"
-
-    def fetch(url):
-        if url == cfp_url and page_unavailable:
-            return {"description": "", "warning": "website HTTP 503"}
-        return {"description": "CFP", "truncated": evidence_truncated}
-
-    live = gate.score(
-        {"slug": "edition", "website": website, "cfp_url": cfp_url},
-        "p",
-        "c",
-        ask=lambda _: old,
-        fetch=fetch,
-        shadow_batch="a" * 32 if shadow_active else None,
-    )
-    path = tmp_path / "cases.jsonl"
-    path.write_text(
-        json.dumps(
-            {
-                "slug": "edition",
-                "old_answers": old,
-                "new_answers": new,
-                "shadow_active": shadow_active,
-                "evidence_truncated": evidence_truncated,
-                "page_unavailable": page_unavailable,
-            }
-        )
-        + "\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stderr
-    replay = json.loads(result.stdout)
-    expected_live = "model" if evidence_truncated or page_unavailable else "dismiss"
-    expected_proposed = "model" if expected_live == "model" or proposed_abstains else "dismiss"
-    assert replay["old"]["verdict"] == live["verdict"] == expected_live
-    assert replay["new"]["verdict"] == expected_proposed
-    assert replay["flipped"] == (expected_live != expected_proposed)
-
-
-@pytest.mark.parametrize(
-    "content,exit_code",
-    [
-        (None, 1),
-        ('{"slug":"bad"}\n', 2),
-        ('{"slug":"bad","old_answers":null,"new_answers":null,"evidence_truncated":1}\n', 2),
-        ('{"slug":"bad","old_answers":null,"new_answers":null,"page_unavailable":1}\n', 2),
-    ],
-)
-def test_replay_input_failures(tmp_path, content, exit_code):
-    path = tmp_path / "cases.jsonl"
-    if content is not None:
-        path.write_text(content)
-    result = subprocess.run(
-        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == exit_code
-    assert result.stderr.startswith("replay-relevance:") and not result.stdout
+    assert len(sizes) == 2

@@ -2,6 +2,19 @@
 
 from __future__ import annotations
 
+import json
+
+# Approved aggregate bound, including the model, question text and JSON framing.
+LONG_CONTEXT_REQUEST_BYTES = 262_000 - 2_048
+
+
+def check_request_size(state: dict, questions: dict, model: str) -> None:
+    request = {"state": state, "model": model, "questions": questions}
+    size = len(json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    if size > LONG_CONTEXT_REQUEST_BYTES:
+        raise ValueError("request exceeds the Jev long-context byte budget")
+
+
 CFP_FIELDS = ("cfp_tracks", "audience", "delivery_format")
 FIELDS = (
     "cfp_text",

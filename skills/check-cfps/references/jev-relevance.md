@@ -30,6 +30,12 @@ A shared event and CFP preview appears under `website_description`.
 
 The initial evaluation is recorded in `skills/check-cfps/references/jev-calibration.md`.
 
+The gate loads `jev-client.py` from the installed `jbaruch/coding-policy`
+Jev skill. A trusted launcher can pass its installed absolute path with
+`--jev-client`. Otherwise the gate searches the documented ACR and Tessl
+locations under the launcher's home directory. A missing or unusable
+installation sends the candidate to Sonnet with a recorded reason.
+
 The command supplies a non-secret OneCLI placeholder through the environment;
 the gateway injects the vaulted key. Outside NanoClaw, supply the real key
 through the process environment. Do not put it in the host project `.env`.
@@ -62,43 +68,30 @@ Its complete input/output contract is in
 the run artifact. A small calibration set does not establish accuracy on
 future conferences.
 
-## Dry-run question replay
+## Question replay and activation
 
-The live gate uses the existing questions from
-[the Tier 3 decision](https://github.com/jbaruch/nanoclaw-conferences/issues/91#issuecomment-6215894169).
-The revised Choice questions in `relevance_questions.py` are for evaluation.
-Before deployment, obtain approval for the question and mapping and replay
-recorded real cases under Jev's
-[Standing Approval](https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#standing-approval)
-and [Replay and Audit](https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#replay-and-audit)
-requirements.
-Record paired raw `answers` objects using the same pinned model and frozen
-page previews. Include false suppressions, incomplete metadata and service
-errors. In the evaluation environment, run `replay-relevance.py --collect
-frozen-cases.jsonl` with `TYPESAFE_API_KEY` in the environment. Each input row
-contains `slug`, the frozen classifier `state`, and any routing flags listed
-below. Collection uses the same long-context header and request budget as the
-live gate and writes paired answers to stdout. Unavailable responses are
-recorded as null with a diagnostic on stderr.
+Before activating the fit and audience Choice questions in
+`relevance_questions.py`, complete replay on frozen real cases and obtain
+standing approval covering the question and model versions, score fields,
+thresholds, and action mapping. Review every flip and record the review in
+the PR. An incomplete replay blocks activation.
 
-Write one JSONL object per case with `slug`, `old_answers` and
-`new_answers`. Record an unavailable response as JSON null. Set
-`shadow_active` to true to compare the effective routes during the shadow
-window. Set `evidence_truncated` to true when the shared packet has any
-fields listed in `evidence_status.truncated`. Set `page_unavailable` to true
-when a fetch for a supplied website or CFP URL produced a metadata warning.
-All flags default to false.
+Use the installed coding-policy `jev-replay.py` that supports long context
+and Noul-to-Choice comparison. Prepare separate version files for the fit
+and audience comparisons using the prior deployed questions and the
+revised definitions. Set long context for both versions according to that
+tool's version-file contract. Each frozen JSON Lines case contains
+`{"id", "state"}` or `{"id", "old_state", "new_state"}` when evidence differs.
+Use the complete classifier state for each version.
 
-```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/replay-relevance.py recorded-cases.jsonl
-```
+Run the provider's offline evaluation procedure with
+`--old fit-old.json --new fit-new.json --cases cases.jsonl` for fit and
+`--old audience-old.json --new audience-new.json --cases cases.jsonl` for
+audience. Keep the reports with the frozen cases.
 
-The script reads only the recorded pairs. It emits one JSON object per case
-with each version's route, winning options and per-question confidences,
-plus `flipped` for a route change. Invalid and unavailable responses yield `model` with null
-confidence and a reason. Exit 0 means all rows were read, 1 means the file
-could not be read, and 2 means a malformed case envelope. On a malformed
-row, output for preceding rows is retained.
+Replay compares individual questions. The production gate owns the joint
+thresholds, evidence safeguards, and seven-day shadow. Fixture transports
+exercise those production routes in the test suite.
 
 ## Low speaker-fit shadow
 

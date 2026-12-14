@@ -14,6 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install the coding-policy provider for fixture tests
+        uses: actions/checkout@v7
+        with:
+          repository: jbaruch/coding-policy
+          ref: 0077f7b3d17565a21c16f0869ede55da903eba47
+          path: .tessl/plugins/jbaruch/coding-policy
+          persist-credentials: false
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15.2'
