@@ -26,8 +26,7 @@ jobs:
           tar -xzf acr.tar.gz
           export ACR_STATE_HOME="$scratch/state"
           mkdir provider
-          # The fixtures exercise the client API. Replay has its own documented minimum.
-          ./acr install github:jbaruch/coding-policy@v0.10.95 --project "$scratch/provider" \
+          ./acr install github:jbaruch/coding-policy@v0.10.96 --project "$scratch/provider" \
             --agent codex --freshness none --non-interactive
           test -f "$scratch/provider/.codex/skills/acr__jbaruch__coding-policy__jev/jev-client.py"
           echo "CFP_JEV_TEST_HOME=$scratch/provider" >> "$GITHUB_ENV"

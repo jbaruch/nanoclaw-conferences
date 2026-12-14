@@ -16,6 +16,7 @@ import urllib.parse
 from html.parser import HTMLParser
 
 MAX_BYTES = 262_144
+MAX_DESCRIPTION = 2_000
 FETCH_SECONDS = 15
 TEXT_TAGS = frozenset({"title", "p", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
 SKIP_TAGS = frozenset({"script", "style", "nav", "footer", "template"})
@@ -26,6 +27,7 @@ class DescriptionParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.descriptions: dict[str, str] = {}
         self.text: list[str] = []
+        self.remaining = MAX_DESCRIPTION
         self.text_tag = ""
         self.skipped: list[str] = []
 
@@ -42,8 +44,7 @@ class DescriptionParser(HTMLParser):
         key = (values.get("name") or values.get("property") or "").casefold()
         content = values.get("content")
         if key in ("description", "og:description") and content:
-            normalized = " ".join(content.split())
-            self.descriptions.setdefault(key, normalized)
+            self.descriptions.setdefault(key, " ".join(content.split())[:MAX_DESCRIPTION])
 
     def handle_endtag(self, tag):
         if self.skipped:
@@ -53,14 +54,15 @@ class DescriptionParser(HTMLParser):
             self.text_tag = ""
 
     def handle_data(self, data):
-        if not self.skipped and self.text_tag:
-            text = " ".join(data.split())
+        if not self.skipped and self.text_tag and self.remaining > 0:
+            text = " ".join(data.split())[: self.remaining]
             if text:
                 self.text.append(text)
+                self.remaining -= len(text) + 1
 
     def description(self):
         meta = self.descriptions.get("description") or self.descriptions.get("og:description", "")
-        return " ".join(part for part in (meta, *self.text) if part)
+        return " ".join(part for part in (meta, *self.text) if part)[:MAX_DESCRIPTION]
 
 
 def public_target(url: str):
@@ -121,16 +123,11 @@ def fetch_description(url: str) -> dict:
                 charset = response.headers.get_content_charset() or "utf-8"
                 parser = DescriptionParser()
                 parser.feed(body[:MAX_BYTES].decode(charset, errors="replace"))
-                description = parser.description()
-                warning = ""
-                if len(body) > MAX_BYTES:
-                    warning = "website preview limited to 256 KiB"
-                elif not description:
-                    warning = "website supplied no usable text"
                 return {
-                    "description": description,
-                    "warning": warning,
-                    "truncated": len(body) > MAX_BYTES,
+                    "description": parser.description(),
+                    "warning": "website preview limited to 256 KiB"
+                    if len(body) > MAX_BYTES
+                    else "",
                 }
             finally:
                 conn.close()

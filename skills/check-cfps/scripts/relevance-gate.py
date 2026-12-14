@@ -4,20 +4,17 @@
 Input: stdin array of candidates with a nonempty slug. Extra fields are ignored.
 Reads the speaker profile and relevance criteria from the supplied local files.
 Fetches bounded public meta descriptions and visible page topics; existing descriptions
-and tags are also evidence. Fit Noul and audience Choice questions share one standard Jev
-request per candidate.
+and tags are also evidence. One Noul and one Choice share each Jev request.
+The installed Jev client makes one request per candidate. The fit and audience
+probabilities determine the route.
 
 Output: parallel JSON array of {slug, verdict: open|dismiss|model|preserve,
-reason, fit?, kind?, probabilities?, evidence?,
-evidence_status?, metadata_warning, shadow?}. The fit score is the Noul probability of yes.
-Scores are run artifacts; callers persist only the existing status/bot_notes
-in CFP state. Low-fit-only dismissals carry a shadow marker during the first
-seven days and use the model route. The window is tracked separately.
+reason, fit?, kind?, probabilities?, evidence?, metadata_warning}. No state file is written.
+Scores are run artifacts; callers persist only the existing status/bot_notes.
 User-actioned and geo-dismissed rows are preserved without any network call.
 Tiers 1 and 2 must run before this helper; pass only Tier 3 rows.
 
-Exit 0: every row has an outcome (service failures and dismissals with failed
-page previews route to model).
+Exit 0: every row has an outcome (service/metadata failures route to model).
 Exit 1: local profile/criteria unusable; run the whole cohort through Sonnet.
 Exit 2: bad stdin/arguments; fix the input and rerun.
 """
@@ -28,28 +25,34 @@ import argparse
 import importlib.util
 import json
 import math
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
-import relevance_shadow
 import website_meta
-from relevance_evidence import CFP_FIELDS, build_evidence, check_request_size
 from relevance_questions import QUESTIONS
-from state_lock import LockError
 
 # Renew monthly from /v1/models; rerun the labelled calibration before changing.
 MODEL = "jev-1.14.0"
-# Keep the v1 probability bands pending calibration and standing approval:
-# https://github.com/jbaruch/nanoclaw-conferences/issues/91#issuecomment-6215894169
-HIGH_FIT = 0.85  # Require strong positive suitability before auto-opening.
-LOW_FIT = 0.35  # Send weak suitability to dismissal, subject to shadow review.
-KIND_PROBABILITY = 0.80  # Require strong combined relevant or irrelevant audience mass.
+HIGH_FIT = 0.85
+LOW_FIT = 0.35
+KIND_PROBABILITY = 0.80
 REQUEST_SECONDS = 30
 WORKERS = 4
+FIELDS = (
+    "name",
+    "description",
+    "tags",
+    "city",
+    "country",
+    "is_online",
+    "website",
+    "source",
+    "organizer",
+    "is_user_group",
+)
 STRING_FIELDS = (
     "name",
     "description",
@@ -62,8 +65,8 @@ STRING_FIELDS = (
 )
 
 
-class ClientLookupError(Exception):
-    """A safe diagnostic for an unavailable standard client installation."""
+class JevUnavailable(Exception):
+    """A safe diagnostic without provider response text or credentials."""
 
 
 def load_jev(pinned: Path | None = None):
@@ -78,21 +81,52 @@ def load_jev(pinned: Path | None = None):
         candidates = [pinned]
     for path in candidates:
         if not path.is_absolute():
-            raise ClientLookupError("the pinned Jev client path must be absolute")
+            raise JevUnavailable("the pinned Jev client path must be absolute")
         if not path.exists() and not path.is_symlink():
             continue
         if not path.is_file() or any(part.is_symlink() for part in (path, *path.parents)):
-            raise ClientLookupError("the installed Jev client must be a regular, nonsymlink file")
+            raise JevUnavailable("the installed Jev client must be a regular, nonsymlink file")
         spec = importlib.util.spec_from_file_location("cfp_jev_client", path)
         if spec is None or spec.loader is None:
-            raise ClientLookupError("cannot load the installed Jev client")
+            raise JevUnavailable("cannot load the installed Jev client")
         client = importlib.util.module_from_spec(spec)
         try:
             spec.loader.exec_module(client)
         except (OSError, ImportError, SyntaxError, ValueError):
-            raise ClientLookupError("cannot import the installed Jev client") from None
+            raise JevUnavailable("cannot import the installed Jev client") from None
         return client
-    raise ClientLookupError("the installed coding-policy Jev client is missing")
+    raise JevUnavailable("the installed coding-policy Jev client is missing")
+
+
+def ask_jev(state: dict, *, client_path: Path | None, transport) -> dict:
+    """Send the approved v1 request through the installed client."""
+    key = os.environ.get("TYPESAFE_API_KEY", "")
+    if not key or any(char.isspace() for char in key):
+        raise JevUnavailable("set TYPESAFE_API_KEY in the process environment")
+    request = {"state": state, "model": MODEL, "questions": QUESTIONS}
+    if key in json.dumps(request, ensure_ascii=False, allow_nan=False):
+        raise JevUnavailable("remove the API credential from the classifier state")
+    client = load_jev(client_path)
+    try:
+        return client.ask(
+            state, QUESTIONS, model=MODEL, timeout=REQUEST_SECONDS, transport=transport
+        )
+    except client.JevUnavailable as exc:
+        raise JevUnavailable(str(exc)) from None
+
+
+def probability(value) -> bool:
+    return type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 1
+
+
+def check_distribution(values) -> None:
+    if (
+        not isinstance(values, dict)
+        or set(values) != set(QUESTIONS["kind"]["criteria"])
+        or not all(probability(value) for value in values.values())
+        or not math.isclose(sum(values.values()), 1.0, abs_tol=0.025)
+    ):
+        raise JevUnavailable("TypeSafe returned an invalid audience distribution")
 
 
 def metadata(url: str) -> dict:
@@ -111,14 +145,21 @@ def metadata(url: str) -> dict:
         return {"description": "", "warning": "website metadata unavailable"}
 
 
-def irrelevant_mass(probabilities: dict) -> float:
-    return probabilities["off_topic"] + probabilities["not_dev"]
-
-
-def winner(values: dict) -> str | None:
-    highest = max(values.values())
-    winners = [key for key, value in values.items() if value == highest]
-    return winners[0] if len(winners) == 1 else None
+def route(fit: float, probabilities: dict) -> str:
+    check_distribution(probabilities)
+    if not probability(fit):
+        raise JevUnavailable("TypeSafe returned an invalid fit probability")
+    highest = max(probabilities.values())
+    winners = [key for key, value in probabilities.items() if value == highest]
+    if len(winners) != 1 or winners[0] == "unknown":
+        return "model"
+    irrelevant = probabilities["off_topic"] + probabilities["not_dev"]
+    relevant = probabilities["core"] + probabilities["adjacent"]
+    if fit <= LOW_FIT or irrelevant >= KIND_PROBABILITY:
+        return "dismiss"
+    if fit >= HIGH_FIT and relevant >= KIND_PROBABILITY:
+        return "open"
+    return "model"
 
 
 def score(
@@ -126,7 +167,6 @@ def score(
     profile: str,
     criteria: str,
     *,
-    shadow_batch: str | None = None,
     client_path: Path | None = None,
     transport=None,
     fetch=None,
@@ -142,88 +182,40 @@ def score(
             "reason": "prior action",
             "metadata_warning": "",
         }
-    read_page = fetch or metadata
-    website_url = candidate.get("website")
-    cfp_url = candidate.get("cfp_url")
-    website = read_page(website_url or cfp_url or "")
-    cfp = read_page(cfp_url) if cfp_url and website_url and cfp_url != website_url else {}
-    state = build_evidence(candidate, profile, criteria, website, cfp)
-    evidence = state["candidate"]
-    context = {"evidence": evidence, "evidence_status": state["evidence_status"]}
-    warning = "; ".join(dict.fromkeys(filter(None, (website.get("warning"), cfp.get("warning")))))
+    evidence = {key: candidate[key] for key in FIELDS if key in candidate}
+    meta = (fetch or metadata)(candidate.get("website") or candidate.get("cfp_url") or "")
+    evidence["website_description"] = meta["description"]
+    state = {"candidate": evidence, "speaker_profile": profile, "relevance_criteria": criteria}
     try:
-        check_request_size(state, QUESTIONS, MODEL)
-        client = load_jev(client_path)
-        try:
-            answers = client.ask(
-                state,
-                QUESTIONS,
-                model=MODEL,
-                long_context=True,
-                timeout=REQUEST_SECONDS,
-                transport=transport,
-            )
-        except client.JevUnavailable as exc:
-            raise ClientLookupError(str(exc)) from None
-        audience = answers["kind"]
-        probabilities = audience["probabilities"]
-        if not math.isclose(sum(probabilities.values()), 1.0, abs_tol=0.025):
-            raise ValueError("TypeSafe returned an invalid audience distribution")
-    except (ClientLookupError, OSError, ValueError) as exc:
+        answers = ask_jev(state, client_path=client_path, transport=transport)
+        fit = answers["fit"]
+        probabilities = answers["kind"]["probabilities"]
+        verdict = route(fit, probabilities)
+    except (JevUnavailable, ValueError, TypeError, RecursionError) as exc:
         return {
             "slug": slug,
             "verdict": "model",
-            "reason": f"Jev unavailable: {exc}",
-            **context,
-            "metadata_warning": warning,
+            "reason": f"Jev unavailable: {exc}"
+            if isinstance(exc, JevUnavailable)
+            else "Jev unavailable: TypeSafe returned an incomplete answer",
+            "evidence": evidence,
+            "metadata_warning": meta["warning"],
         }
-
-    fit = answers["fit"]
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
-    irrelevant = irrelevant_mass(probabilities)
-    relevant = probabilities["core"] + probabilities["adjacent"]
-    verdict, reason = "model", "insufficient routing confidence"
-    shadow = {}
-    # Apply the existing audience certainty floor before either automatic route.
-    if audience["confidence"] < KIND_PROBABILITY:
-        reason = "audience confidence below routing threshold"
-    elif audience["choice"] == "unknown" or winner(probabilities) in (None, "unknown"):
-        reason = "audience unsure or tied"
-    elif fit <= LOW_FIT or irrelevant >= KIND_PROBABILITY:
-        if state["evidence_status"]["truncated"]:
-            reason = "truncated evidence requires review"
-        elif (website_url or cfp_url) and warning:
-            reason = "page metadata unavailable; review required"
-        elif shadow_batch and irrelevant < KIND_PROBABILITY:
-            reason = "low-fit dismissal requires independent shadow review"
-            shadow = {
-                "shadow": {
-                    "event": relevance_shadow.EVENT,
-                    "jev": "dismiss",
-                    "model": MODEL,
-                    "batch": shadow_batch,
-                }
-            }
-        else:
-            verdict, reason = "dismiss", "routing band met"
-    elif fit >= HIGH_FIT and relevant >= KIND_PROBABILITY:
-        verdict, reason = "open", "routing band met"
     prefix = "Dismissed: " if verdict == "dismiss" else ""
     return {
-        **shadow,
         "slug": slug,
-        "fit": fit,
-        "probabilities": probabilities,
-        "decision_reason": reason,
         "verdict": verdict,
+        "fit": fit,
         "kind": kind,
+        "probabilities": probabilities,
         "kind_probability": kind_probability,
-        "metadata_warning": warning,
-        **context,
+        "metadata_warning": meta["warning"],
+        "evidence": evidence,
         "reason": (
             f"{prefix}Jev relevance v1: fit={fit:.3f}, "
-            f"kind={kind}, probability={kind_probability:.3f}; {reason}"
+            f"kind={kind}, probability={kind_probability:.3f}"
         ),
     }
 
@@ -262,39 +254,16 @@ def main(argv=None) -> int:
             or any(
                 row.get(key) is not None and not isinstance(row[key], str) for key in STRING_FIELDS
             )
-            or any(
-                row.get(key) is not None
-                and not isinstance(row[key], str)
-                and not (
-                    isinstance(row[key], list) and all(isinstance(item, str) for item in row[key])
-                )
-                for key in CFP_FIELDS
-            )
             for row in candidates
         ):
             raise ValueError("expected an array of objects with nonempty slugs")
     except (ValueError, RecursionError):
         print("relevance-gate: supply a JSON array of objects with nonempty slugs", file=sys.stderr)
         return 2
-    shadow_active = False
-    if candidates:
-        try:
-            shadow_active = relevance_shadow.active(relevance_shadow.DIRECTORY, datetime.now(UTC))
-        except (OSError, LockError, ValueError, RecursionError):
-            shadow_active = True
-            print(
-                "relevance-gate: cannot read or start the shadow window; "
-                "repair the shadow directory; low-fit-only rows still go to Sonnet",
-                file=sys.stderr,
-            )
-    shadow_batch = uuid4().hex if shadow_active else None
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(
             pool.map(
-                lambda row: score(
-                    row, profile, criteria, shadow_batch=shadow_batch, client_path=args.jev_client
-                ),
-                candidates,
+                lambda row: score(row, profile, criteria, client_path=args.jev_client), candidates
             )
         )
     print(json.dumps(results, ensure_ascii=False))
