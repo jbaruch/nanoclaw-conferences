@@ -16,7 +16,6 @@ import urllib.parse
 from html.parser import HTMLParser
 
 MAX_BYTES = 262_144
-MAX_DESCRIPTION = 4_096
 FETCH_SECONDS = 15
 TEXT_TAGS = frozenset({"title", "p", "li", "h1", "h2", "h3", "h4", "h5", "h6"})
 SKIP_TAGS = frozenset({"script", "style", "nav", "footer", "template"})
@@ -27,9 +26,7 @@ class DescriptionParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.descriptions: dict[str, str] = {}
         self.text: list[str] = []
-        self.remaining = MAX_DESCRIPTION
         self.text_tag = ""
-        self.truncated = False
         self.skipped: list[str] = []
 
     def handle_starttag(self, tag, attrs):
@@ -46,8 +43,7 @@ class DescriptionParser(HTMLParser):
         content = values.get("content")
         if key in ("description", "og:description") and content:
             normalized = " ".join(content.split())
-            self.descriptions.setdefault(key, normalized[:MAX_DESCRIPTION])
-            self.truncated |= len(normalized) > MAX_DESCRIPTION
+            self.descriptions.setdefault(key, normalized)
 
     def handle_endtag(self, tag):
         if self.skipped:
@@ -59,18 +55,12 @@ class DescriptionParser(HTMLParser):
     def handle_data(self, data):
         if not self.skipped and self.text_tag:
             text = " ".join(data.split())
-            separator = 1 if self.text else 0
-            available = max(0, self.remaining - separator)
-            self.truncated |= len(text) > available
-            if text and available:
-                self.text.append(text[:available])
-                self.remaining -= min(len(text), available) + separator
+            if text:
+                self.text.append(text)
 
     def description(self):
         meta = self.descriptions.get("description") or self.descriptions.get("og:description", "")
-        preview = " ".join(part for part in (meta, *self.text) if part)
-        self.truncated |= len(preview) > MAX_DESCRIPTION
-        return preview[:MAX_DESCRIPTION]
+        return " ".join(part for part in (meta, *self.text) if part)
 
 
 def public_target(url: str):
@@ -135,14 +125,12 @@ def fetch_description(url: str) -> dict:
                 warning = ""
                 if len(body) > MAX_BYTES:
                     warning = "website preview limited to 256 KiB"
-                elif parser.truncated:
-                    warning = "website text limited to 4096 characters"
                 elif not description:
                     warning = "website supplied no usable text"
                 return {
                     "description": description,
                     "warning": warning,
-                    "truncated": len(body) > MAX_BYTES or parser.truncated,
+                    "truncated": len(body) > MAX_BYTES,
                 }
             finally:
                 conn.close()

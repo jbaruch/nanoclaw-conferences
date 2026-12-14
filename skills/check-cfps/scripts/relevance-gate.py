@@ -51,6 +51,8 @@ HIGH_FIT = 0.85
 LOW_FIT = 0.35
 KIND_PROBABILITY = 0.80
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+# Budget one UTF-8 byte per token, reserving space for provider framing.
+LONG_CONTEXT_REQUEST_BYTES = 262_000 - 2_048
 RESPONSE_BYTES = 1_048_576
 REQUEST_SECONDS = 30
 WORKERS = 4
@@ -81,19 +83,31 @@ def check_answer_keys(answers: object) -> dict:
     return answers
 
 
-def ask_jev(state: dict) -> dict:
+def ask_jev(state: dict, *, questions: dict = QUESTIONS) -> dict:
     """One request for this feature's two judgments; no provider body in errors."""
     key = os.environ.get("TYPESAFE_API_KEY", "")
     if not key or any(char.isspace() for char in key):
         raise JevUnavailable("set TYPESAFE_API_KEY in the process environment")
-    body = json.dumps({"state": state, "model": MODEL, "questions": QUESTIONS}, allow_nan=False)
+    body = json.dumps(
+        {"state": state, "model": MODEL, "questions": questions},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    payload = body.encode("utf-8", errors="backslashreplace")
+    if len(payload) > LONG_CONTEXT_REQUEST_BYTES:
+        raise JevUnavailable("request exceeds the Jev long-context byte budget")
     if key in body:
         raise JevUnavailable("remove the API credential from the classifier state")
     request = urllib.request.Request(
         ENDPOINT,
-        data=body.encode(),
+        data=payload,
         method="POST",
-        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + key,
+            "TypeSafe-Danger-Zone-Long-Context": "true",
+        },
     )
     try:
         with urllib.request.build_opener(NoRedirect()).open(

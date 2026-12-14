@@ -614,24 +614,23 @@ def test_failed_page_fetch_routes_a_jev_dismissal_to_sonnet(
     assert "shadow" not in result
 
 
-def test_truncation_reports_utf8_json_budget_and_keeps_smaller_fields(gate):
+def test_evidence_preserves_required_fields_and_reports_incomplete_pages(gate):
     long_text = "🤖" * 10_000
-    candidate = {"description": long_text, "cfp_tracks": ["Java"], "organizer": [long_text]}
-    preview = {"description": long_text, "truncated": True}
-    state = gate.build_evidence(candidate, long_text, long_text, preview, preview)
-    assert len(json.dumps(state["candidate"])) <= 12 * 1024
-    assert state["candidate"]["cfp_tracks"] == ["Java"]
-    assert "organizer" not in state["candidate"]
-    assert len(json.dumps(state["speaker_profile"])) <= 16 * 1024
-    assert len(json.dumps(state["relevance_criteria"])) <= 16 * 1024
-    assert set(state["evidence_status"]["truncated"]) == {
-        "description",
-        "organizer",
-        "website_description",
-        "cfp_text",
-        "speaker_profile",
-        "relevance_criteria",
+    candidate = {"description": long_text, "cfp_tracks": [long_text]}
+    state = gate.build_evidence(
+        candidate,
+        long_text,
+        long_text,
+        {"description": long_text},
+        {"description": long_text, "truncated": True},
+    )
+    assert state["candidate"] == {
+        **candidate,
+        "website_description": long_text,
+        "cfp_text": long_text,
     }
+    assert state["speaker_profile"] == state["relevance_criteria"] == long_text
+    assert state["evidence_status"]["truncated"] == ["cfp_text"]
 
 
 @pytest.mark.parametrize(
@@ -664,9 +663,7 @@ def test_proposed_choice_fit_routes_for_replay(gate, values, kind, verdict, reas
 
 @pytest.mark.parametrize("same_url", [False, True])
 @pytest.mark.parametrize("kind", ["core", "off_topic"])
-def test_official_preview_survives_metadata_budget_and_truncation_routes_to_sonnet(
-    gate, same_url, kind
-):
+def test_truncated_official_preview_routes_to_sonnet(gate, same_url, kind):
     cfp_url = "https://example.org/cfp"
     candidate = {
         "slug": "edition",
@@ -679,7 +676,10 @@ def test_official_preview_survives_metadata_budget_and_truncation_routes_to_sonn
     field = "website_description" if same_url else "cfp_text"
 
     def fetch(url):
-        return {"description": "In-person JVM track" if url == cfp_url else "Home page"}
+        return {
+            "description": "In-person JVM track" if url == cfp_url else "Home page",
+            "truncated": url == cfp_url,
+        }
 
     def ask(state):
         assert state["candidate"][field] == "In-person JVM track"
@@ -687,7 +687,7 @@ def test_official_preview_survives_metadata_budget_and_truncation_routes_to_sonn
 
     result = gate.score(candidate, "p", "c", ask=ask, fetch=fetch, shadow_batch="a" * 32)
     assert result["evidence"][field] == "In-person JVM track"
-    assert "description" in result["evidence_status"]["truncated"]
+    assert result["evidence_status"]["truncated"] == [field]
     assert result["verdict"] == "model"
     assert "truncated evidence" in result["reason"]
     assert "shadow" not in result
@@ -719,12 +719,59 @@ def test_cfp_url_used_once_when_it_is_the_only_page(gate):
     assert result["evidence"]["website_description"] == "In-person JVM track"
 
 
-def test_website_text_clipping_is_visible(gate, monkeypatch):
-    body = b"<h1>Call for papers</h1><p>" + b"a" * 5_000 + b"</p>"
+@pytest.mark.parametrize("length", [5_487, 200_000])
+def test_large_page_reaches_jev_and_keeps_dismissal(gate, monkeypatch, length):
+    page_text = "JVM topics " + "a" * length
+    body = f"<p>{page_text}</p>".encode()
     fake_website(gate, monkeypatch, [(200, body)])
-    result = gate.website_meta.fetch_description("http://conference.example")
-    assert result["truncated"]
-    assert len(result["description"]) == gate.website_meta.MAX_DESCRIPTION
+    preview = gate.website_meta.fetch_description("http://conference.example")
+    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.2, "off_topic")}).encode()
+    calls = fake_jev(gate, monkeypatch, raw)
+    result = gate.score({"slug": "edition"}, "p", "c", fetch=lambda _: preview)
+    assert result["verdict"] == "dismiss"
+    assert result["evidence_status"]["truncated"] == []
+    [(request, _)] = calls
+    assert request.get_header("Typesafe-danger-zone-long-context") == "true"
+    assert json.loads(request.data)["state"]["candidate"]["website_description"] == page_text
+
+
+def test_budget_applies_to_the_total_utf8_request(gate, monkeypatch):
+    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.9)}).encode()
+    calls = fake_jev(gate, monkeypatch, raw)
+    candidate = {"slug": "edition", "description": "a", "audience": "🤖" * 30_000}
+    assert gate.score(candidate, "p", "c")["verdict"] == "open"
+    [(request, _)] = calls
+    candidate["description"] = "a" * (gate.LONG_CONTEXT_REQUEST_BYTES - len(request.data) + 1)
+    assert gate.score(candidate, "p", "c")["verdict"] == "open"
+    assert len(calls[-1][0].data) == gate.LONG_CONTEXT_REQUEST_BYTES
+
+    candidate["description"] += "a"
+    result = gate.score(candidate, "p", "c")
+    assert result["verdict"] == "model"
+    assert "long-context byte budget" in result["reason"]
+    assert result["evidence"]["description"] == candidate["description"]
+    assert len(calls) == 2
+
+
+def test_replay_collection_uses_long_context_for_both_questions(
+    gate, monkeypatch, tmp_path, capsys
+):
+    replay = importlib.import_module("replay-relevance")
+    raw = json.dumps({"model": gate.MODEL, "answers": answer(0.2)}).encode()
+    calls = fake_jev(gate, monkeypatch, raw)
+    state = {"candidate": {"description": "a" * 140_000}}
+    path = tmp_path / "frozen.jsonl"
+    path.write_text(json.dumps({"slug": "edition", "state": state}), encoding="utf-8")
+
+    assert replay.main(["--collect", str(path)]) == 0
+    for (request, _), questions in zip(
+        calls, (gate.QUESTIONS, gate.PROPOSED_QUESTIONS), strict=True
+    ):
+        assert request.get_header("Typesafe-danger-zone-long-context") == "true"
+        assert json.loads(request.data)["questions"] == questions
+        assert json.loads(request.data)["state"] == state
+    row = json.loads(capsys.readouterr().out)
+    assert row["old_answers"] == row["new_answers"] == answer(0.2)
 
 
 def test_replay_compares_recorded_responses_without_writes(tmp_path):

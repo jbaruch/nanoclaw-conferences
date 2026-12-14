@@ -17,7 +17,9 @@ fields accepts a string or a list of strings. The helper reads the speaker profi
 
 Use each parallel result's `slug`, `verdict`, and `reason` as Step 6 directs.
 For a model case, pass its `evidence` and `evidence_status` to Sonnet 5.5
-or newer. Missing and truncated fields are reported by name. The gate records
+or newer. Missing and truncated fields are reported by name. Jev requests
+enable long context and carry the full collected evidence. A request that
+exceeds the total serialized byte budget routes to Sonnet. The gate records
 page warnings in `evidence_status` and summarizes them in `metadata_warning`.
 Use the returned verdict for unavailable, ambiguous or incomplete results.
 
@@ -71,8 +73,13 @@ recorded real cases under Jev's
 and [Replay and Audit](https://github.com/jbaruch/coding-policy/blob/v0.10.91/skills/jev/references/question-quality.md#replay-and-audit)
 requirements.
 Record paired raw `answers` objects using the same pinned model and frozen
-page previews. Collect the revised answers in the evaluation environment. Include false suppressions, incomplete
-metadata and service errors.
+page previews. Include false suppressions, incomplete metadata and service
+errors. In the evaluation environment, run `replay-relevance.py --collect
+frozen-cases.jsonl` with `TYPESAFE_API_KEY` in the environment. Each input row
+contains `slug`, the frozen classifier `state`, and any routing flags listed
+below. Collection uses the same long-context header and request budget as the
+live gate and writes paired answers to stdout. Unavailable responses are
+recorded as null with a diagnostic on stderr.
 
 Write one JSONL object per case with `slug`, `old_answers` and
 `new_answers`. Record an unavailable response as JSON null. Set

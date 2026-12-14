@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare recorded old and new Jev responses without network or state changes.
+"""Compare recorded old and new Jev responses or collect a pair from frozen state.
 
 Each JSONL row contains slug, old_answers (Noul + Choice), new_answers
 (two Choices), and optional shadow_active, evidence_truncated and
@@ -48,9 +48,20 @@ def summarize(
     }
 
 
+def collect_answers(state: dict, questions: dict) -> dict | None:
+    try:
+        return gate.ask_jev(state, questions=questions)
+    except gate.JevUnavailable as exc:
+        print(f"replay-relevance: {exc}", file=sys.stderr)
+        return None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recorded_cases", type=Path)
+    parser.add_argument(
+        "--collect", action="store_true", help="Collect both responses from each frozen state"
+    )
     args = parser.parse_args(argv)
     _line_number = 0
     try:
@@ -66,6 +77,21 @@ def main(argv=None) -> int:
                     raise ValueError("invalid slug")
                 if any(not isinstance(value, bool) for value in routing_flags.values()):
                     raise ValueError("invalid routing flag")
+                if args.collect:
+                    state = record["state"]
+                    if not isinstance(state, dict):
+                        raise ValueError("invalid frozen state")
+                    print(
+                        json.dumps(
+                            {
+                                "slug": slug,
+                                **routing_flags,
+                                "old_answers": collect_answers(state, gate.QUESTIONS),
+                                "new_answers": collect_answers(state, gate.PROPOSED_QUESTIONS),
+                            }
+                        )
+                    )
+                    continue
                 old = summarize(record["old_answers"], legacy=True, **routing_flags)
                 new = summarize(record["new_answers"], legacy=False, **routing_flags)
                 print(
