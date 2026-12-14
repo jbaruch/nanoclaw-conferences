@@ -74,6 +74,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def check_answer_keys(answers: object) -> dict:
+    if not isinstance(answers, dict) or set(answers) != {"fit", "kind"}:
+        raise JevUnavailable("TypeSafe did not answer both questions")
+    return answers
+
+
 def ask_jev(state: dict) -> dict:
     """One request for this feature's two judgments; no provider body in errors."""
     key = os.environ.get("TYPESAFE_API_KEY", "")
@@ -98,10 +104,7 @@ def ask_jev(state: dict) -> dict:
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get("model") != MODEL:
             raise JevUnavailable("TypeSafe did not return the pinned model")
-        answers = data.get("answers")
-        if not isinstance(answers, dict) or set(answers) != {"fit", "kind"}:
-            raise JevUnavailable("TypeSafe did not answer both questions")
-        return answers
+        return check_answer_keys(data.get("answers"))
     except urllib.error.HTTPError as exc:
         status = exc.code
         exc.close()
@@ -167,6 +170,7 @@ def route(fit: float, probabilities: dict) -> str:
 
 
 def evaluate_answers(answers: dict, *, legacy: bool = False) -> dict:
+    check_answer_keys(answers)
     fit_type = "noul" if legacy else "choice"
     if answers["fit"]["type"] != fit_type or answers["kind"]["type"] != "choice":
         raise JevUnavailable("TypeSafe returned the wrong question types")

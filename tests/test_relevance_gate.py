@@ -724,6 +724,36 @@ def test_replay_compares_recorded_responses_without_writes(tmp_path):
     assert list(tmp_path.iterdir()) == [path] and path.read_text() == original
 
 
+@pytest.mark.parametrize("invalid_side", ["old", "new"])
+def test_replay_rejects_extra_answer_keys(gate, monkeypatch, tmp_path, invalid_side):
+    old = answer(0.2)
+    new = answer(0.2)
+    new["fit"] = {
+        "type": "choice",
+        "probabilities": {"fit": 0.2, "poor_fit": 0.8, "unsure": 0.0},
+    }
+    answers = {"old": old, "new": new}
+    answers[invalid_side]["unexpected"] = {"type": "noul", "noul": 0.5}
+
+    calls = fake_jev(gate, monkeypatch, json.dumps({"model": gate.MODEL, "answers": old}).encode())
+    live = gate.score({"slug": "edition"}, "p", "c")
+    assert len(calls) == 1
+    assert live["verdict"] == ("model" if invalid_side == "old" else "dismiss")
+
+    path = tmp_path / "cases.jsonl"
+    path.write_text(json.dumps({"slug": "edition", "old_answers": old, "new_answers": new}) + "\n")
+    result = subprocess.run(
+        [sys.executable, "-B", str(SCRIPTS / "replay-relevance.py"), str(path)],
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    replay = json.loads(result.stdout)
+    assert replay["old"]["verdict"] == live["verdict"]
+    assert replay[invalid_side] == {"verdict": "model", "confidence": None, "reason": "invalid"}
+    assert replay["flipped"] is True
+
+
 @pytest.mark.parametrize("shadow_active", [False, True])
 @pytest.mark.parametrize("evidence_truncated", [False, True])
 @pytest.mark.parametrize("proposed_abstains", [False, True])
