@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.28 — 2026-12-14
+
+- Merge: CI green; both bots APPROVED at 7a740cca; independent Factory re-review at 7a740cca: no defects. Simplified per the design review (owner precedent): standard Jev client and replay tool, with production behavior unchanged. The new question stays offline until real-case replay and owner approval. (#146)
+
 ## 0.2.27 — 2026-12-07
 
 - chore(deps): update jbaruch/coding-policy digest to 464ad35 (#144)
