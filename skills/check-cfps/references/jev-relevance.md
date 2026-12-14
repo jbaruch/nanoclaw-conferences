@@ -22,6 +22,12 @@ Service errors, malformed answers and unknown audiences take that route.
 Read the helper docstring for the exit and probability contracts.
 The initial evaluation is recorded in `skills/check-cfps/references/jev-calibration.md`.
 
+The gate loads `jev-client.py` from the installed `jbaruch/coding-policy`
+Jev skill. A trusted launcher can pass its installed absolute path with
+`--jev-client`. Otherwise the gate searches the Jev Client Contract’s ACR adapter
+directories under the launcher’s home directory. A missing or unusable
+installation sends the candidate to Sonnet with a recorded reason.
+
 The command supplies a non-secret OneCLI placeholder through the environment;
 the gateway injects the vaulted key. Outside NanoClaw, supply the real key
 through the process environment. Do not put it in the host project `.env`.
@@ -54,3 +60,31 @@ Its complete input/output contract is in
 `skills/check-cfps/scripts/summarize-calibration.py`. Record the summary with
 the run artifact. A small calibration set does not establish accuracy on
 future conferences.
+
+## Question replay and activation
+
+The live gate uses the deployed fit Noul and audience Choice. The proposed
+Choice questions in `relevance_questions.py` are offline. Before activating
+either proposal, complete replay on frozen real cases and obtain
+standing approval covering the question and model versions, score fields,
+thresholds, and action mapping. Review every flip and record the review in
+the PR. An incomplete replay blocks activation.
+
+Use coding-policy v0.10.96 or newer for `jev-replay.py` with long context
+and Noul-to-Choice comparison. Prepare separate version files for the fit
+and audience comparisons using the prior deployed questions and the
+revised definitions. Keep the old versions in standard context. For proposed versions using
+extended evidence, set `"long_context": true`. Use the pinned model from
+`relevance-gate.py` and the definitions in `QUESTIONS` and
+`PROPOSED_QUESTIONS`. See the provider docstring for version-file routing
+fields. Each frozen JSON Lines case contains
+`{"id", "state"}` or `{"id", "old_state", "new_state"}` when evidence differs.
+Use the complete classifier state for each version.
+
+Run the provider's offline evaluation procedure with
+`--old fit-old.json --new fit-new.json --cases cases.jsonl` for fit and
+`--old audience-old.json --new audience-new.json --cases cases.jsonl` for
+audience. Keep the reports with the frozen cases.
+
+Replay compares individual questions. The live gate continues to apply
+the deployed v1 joint probability rules.
