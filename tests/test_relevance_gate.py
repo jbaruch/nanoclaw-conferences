@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import urllib.request
 from email.message import Message
 from pathlib import Path
 
@@ -497,22 +498,45 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
     )
 
 
-@pytest.mark.parametrize("status", [200, 401])
-def test_missing_credential_uses_standard_gateway_transport(gate, monkeypatch, status):
-    monkeypatch.delenv("TYPESAFE_API_KEY")
+@pytest.mark.parametrize(
+    "key,proxy,bypass,status,verdict",
+    [
+        ("fixture-key", "", "", 200, "open"),
+        ("", "http://proxy.example:8080", "othertypesafe.ai", 200, "open"),
+        ("", "http://proxy.example:8080", "", 401, "model"),
+        ("", "", "", None, "model"),
+        ("", "http://proxy.example:8080", ".typesafe.ai", None, "model"),
+        ("", "http://proxy.example:8080", "*", None, "model"),
+    ],
+)
+def test_typesafe_credential_and_proxy_routing(
+    gate, monkeypatch, key, proxy, bypass, status, verdict
+):
+    for name in tuple(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.setenv("NO_PROXY", bypass)
+    monkeypatch.setattr(urllib.request, "getproxies", urllib.request.getproxies_environment)
+    if key:
+        monkeypatch.setenv("TYPESAFE_API_KEY", key)
+    else:
+        monkeypatch.delenv("TYPESAFE_API_KEY")
     client = gate.load_jev()
     monkeypatch.setattr(gate, "load_jev", lambda _: client)
     requests = []
 
     def transport(url, body, headers, timeout):
-        requests.append(headers)
+        assert status is not None, "keyless request reached the transport"
+        requests.append(headers.get("Authorization"))
         return status, json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
 
     monkeypatch.setattr(client, "urllib_transport", transport)
     result = gate.score({"slug": "edition"}, "profile", "criteria")
-    assert len(requests) == 1
-    assert "Authorization" not in requests[0]
-    assert result["verdict"] == ("open" if status == 200 else "model")
+    assert requests == ([] if status is None else [f"Bearer {key}" if key else None])
+    assert result["verdict"] == verdict
+    if status is None:
+        assert "set TYPESAFE_API_KEY or configure OneCLI" in result["reason"]
     if status == 401:
         assert "no key was injected" in result["reason"]
 

@@ -28,6 +28,7 @@ import math
 import os
 import subprocess
 import sys
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -109,6 +110,12 @@ def ask_jev(state: dict, *, client_path: Path | None, transport) -> dict:
     if key and key in json.dumps(request, ensure_ascii=False, allow_nan=False):
         raise JevUnavailable("remove the API credential from the classifier state")
     client = load_jev(client_path)
+    if not key:
+        endpoint = urllib.request.Request(client.ENDPOINT)
+        if not urllib.request.getproxies().get(endpoint.type) or urllib.request.proxy_bypass(
+            endpoint.host
+        ):
+            raise JevUnavailable("set TYPESAFE_API_KEY or configure OneCLI for the TypeSafe host")
     try:
         return client.ask(
             state, QUESTIONS, model=MODEL, timeout=REQUEST_SECONDS, transport=transport
