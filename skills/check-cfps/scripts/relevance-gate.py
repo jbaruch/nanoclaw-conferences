@@ -17,7 +17,8 @@ seven days and use the model route. The window is tracked separately.
 User-actioned and geo-dismissed rows are preserved without any network call.
 Tiers 1 and 2 must run before this helper; pass only Tier 3 rows.
 
-Exit 0: every row has an outcome (service/metadata failures route to model).
+Exit 0: every row has an outcome (service failures and dismissals with failed
+page previews route to model).
 Exit 1: local profile/criteria unusable; run the whole cohort through Sonnet.
 Exit 2: bad stdin/arguments; fix the input and rerun.
 """
@@ -267,9 +268,13 @@ def score(
             "metadata_warning": warning,
         }
     evidence_truncated = bool(state["evidence_status"]["truncated"])
+    page_unavailable = bool((website_url or cfp_url) and warning) and not evidence_truncated
     verdict = effective_verdict(
         result, shadow_active=bool(shadow_batch), evidence_truncated=evidence_truncated
     )
+    if page_unavailable and result["verdict"] == "dismiss":
+        verdict = "model"
+        result["decision_reason"] = "page metadata unavailable; review required"
     redirected = verdict != result["verdict"]
     if redirected and evidence_truncated:
         result["decision_reason"] = "truncated evidence requires review"
@@ -278,7 +283,7 @@ def score(
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
     shadow = {}
-    if redirected and not evidence_truncated:
+    if redirected and not (evidence_truncated or page_unavailable):
         shadow = {
             "shadow": {
                 "event": relevance_shadow.EVENT,

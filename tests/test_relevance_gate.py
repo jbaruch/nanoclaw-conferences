@@ -580,6 +580,40 @@ def test_missing_evidence_is_reported_without_inferring_a_negative(gate):
     assert state["evidence_status"]["website_warning"] == unavailable["warning"]
 
 
+@pytest.mark.parametrize("shadow_batch", [None, "a" * 32])
+@pytest.mark.parametrize(
+    "failed_page,missing_field",
+    [("website", "website_description"), ("cfp", "cfp_text")],
+)
+def test_failed_page_fetch_routes_a_jev_dismissal_to_sonnet(
+    gate, shadow_batch, failed_page, missing_field
+):
+    pages = {"website": "https://example.org", "cfp": "https://example.org/cfp"}
+    warning = "website HTTP 503"
+
+    def fetch(url):
+        if url == pages[failed_page]:
+            return {"description": "", "warning": warning}
+        return {"description": "Current edition preview", "warning": ""}
+
+    result = gate.score(
+        {"slug": "edition", "website": pages["website"], "cfp_url": pages["cfp"]},
+        "profile",
+        "criteria",
+        ask=lambda _: answer(0.6, "off_topic", 0.95),
+        fetch=fetch,
+        shadow_batch=shadow_batch,
+    )
+    assert result["verdict"] == "model"
+    assert result["decision_reason"] == "page metadata unavailable; review required"
+    assert result["metadata_warning"] == warning
+    assert result["evidence_status"][f"{failed_page}_warning"] == warning
+    assert missing_field in result["evidence_status"]["missing"]
+    available_field = "cfp_text" if failed_page == "website" else "website_description"
+    assert result["evidence"][available_field] == "Current edition preview"
+    assert "shadow" not in result
+
+
 def test_truncation_reports_utf8_json_budget_and_keeps_smaller_fields(gate):
     long_text = "🤖" * 10_000
     candidate = {"description": long_text, "cfp_tracks": ["Java"], "organizer": [long_text]}
