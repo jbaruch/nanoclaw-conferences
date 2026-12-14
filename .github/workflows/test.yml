@@ -15,12 +15,22 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install the coding-policy provider for fixture tests
-        uses: actions/checkout@v7
-        with:
-          repository: jbaruch/coding-policy
-          ref: 0077f7b3d17565a21c16f0869ede55da903eba47
-          path: .tessl/plugins/jbaruch/coding-policy
-          persist-credentials: false
+        shell: bash
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/cfp-jev.XXXXXX")
+          cd "$scratch"
+          # Review ACR and provider pins monthly and after Jev contract changes.
+          curl --fail --silent --show-error --location --output acr.tar.gz \
+            https://github.com/jbaruch/agentic-context-registry/releases/download/v0.15.0/acr-linux-amd64.tar.gz
+          echo 'd2365fa895b73c12a8da67e3be6b8b2da20e102de34f735d807fd7bd8ec406c3  acr.tar.gz' | sha256sum --check
+          tar -xzf acr.tar.gz
+          export ACR_STATE_HOME="$scratch/state"
+          mkdir provider
+          # The fixtures exercise the client API. Replay has its own documented minimum.
+          ./acr install github:jbaruch/coding-policy@v0.10.95 --project "$scratch/provider" \
+            --agent codex --freshness none --non-interactive
+          test -f "$scratch/provider/.codex/skills/acr__jbaruch__coding-policy__jev/jev-client.py"
+          echo "CFP_JEV_TEST_HOME=$scratch/provider" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v7
         with:

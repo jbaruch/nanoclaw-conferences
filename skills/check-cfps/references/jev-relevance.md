@@ -26,14 +26,15 @@ Use the returned verdict for unavailable, ambiguous or incomplete results.
 The gate considers supplied edition metadata, event-site text
 (`website_description`), and text from a distinct CFP page (`cfp_text`).
 A shared event and CFP preview appears under `website_description`.
-`fit` is the suitability probability.
+`fit` is the suitability Noul’s probability of yes. Low audience confidence
+and unsure answers route to Sonnet with a recorded reason.
 
 The initial evaluation is recorded in `skills/check-cfps/references/jev-calibration.md`.
 
 The gate loads `jev-client.py` from the installed `jbaruch/coding-policy`
 Jev skill. A trusted launcher can pass its installed absolute path with
-`--jev-client`. Otherwise the gate searches the documented ACR and Tessl
-locations under the launcher's home directory. A missing or unusable
+`--jev-client`. Otherwise the gate searches the Jev Client Contract’s ACR adapter
+directories under the launcher’s home directory. A missing or unusable
 installation sends the candidate to Sonnet with a recorded reason.
 
 The command supplies a non-secret OneCLI placeholder through the environment;
@@ -70,17 +71,18 @@ future conferences.
 
 ## Question replay and activation
 
-Before activating the fit and audience Choice questions in
-`relevance_questions.py`, complete replay on frozen real cases and obtain
+The live gate uses the deployed fit Noul and audience Choice. The proposed
+Choice questions in `relevance_questions.py` are offline. Before activating
+either proposal, complete replay on frozen real cases and obtain
 standing approval covering the question and model versions, score fields,
 thresholds, and action mapping. Review every flip and record the review in
 the PR. An incomplete replay blocks activation.
 
-Use the installed coding-policy `jev-replay.py` that supports long context
+Use coding-policy v0.10.96 or newer for `jev-replay.py` with long context
 and Noul-to-Choice comparison. Prepare separate version files for the fit
 and audience comparisons using the prior deployed questions and the
-revised definitions. Set long context for both versions according to that
-tool's version-file contract. Each frozen JSON Lines case contains
+revised definitions. Set `"long_context": true` in each version file that
+uses long context. Each frozen JSON Lines case contains
 `{"id", "state"}` or `{"id", "old_state", "new_state"}` when evidence differs.
 Use the complete classifier state for each version.
 
@@ -90,7 +92,7 @@ Run the provider's offline evaluation procedure with
 audience. Keep the reports with the frozen cases.
 
 Replay compares individual questions. The production gate owns the joint
-thresholds, evidence safeguards, and seven-day shadow. Fixture transports
+thresholds, evidence safeguards, and shadow window. Fixture transports
 exercise those production routes in the test suite.
 
 ## Low speaker-fit shadow

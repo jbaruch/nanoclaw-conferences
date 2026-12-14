@@ -4,13 +4,12 @@
 Input: stdin array of candidates with a nonempty slug. Extra fields are ignored.
 Reads the speaker profile and relevance criteria from the supplied local files.
 Fetches bounded public meta descriptions and visible page topics; existing descriptions
-and tags are also evidence. Fit and audience Choice questions share one standard Jev
+and tags are also evidence. Fit Noul and audience Choice questions share one standard Jev
 request per candidate.
 
 Output: parallel JSON array of {slug, verdict: open|dismiss|model|preserve,
 reason, fit?, kind?, probabilities?, evidence?,
-evidence_status?, metadata_warning, shadow?}. The fit score is the probability
-of the fit option.
+evidence_status?, metadata_warning, shadow?}. The fit score is the Noul probability of yes.
 Scores are run artifacts; callers persist only the existing status/bot_notes
 in CFP state. Low-fit-only dismissals carry a shadow marker during the first
 seven days and use the model route. The window is tracked separately.
@@ -28,6 +27,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -74,7 +74,6 @@ def load_jev(pinned: Path | None = None):
             home / renderer / "skills/acr__jbaruch__coding-policy__jev/jev-client.py"
             for renderer in (".claude", ".codex", ".cursor", ".agents")
         ]
-        candidates.append(home / ".tessl/plugins/jbaruch/coding-policy/skills/jev/jev-client.py")
     else:
         candidates = [pinned]
     for path in candidates:
@@ -166,6 +165,10 @@ def score(
             )
         except client.JevUnavailable as exc:
             raise ClientLookupError(str(exc)) from None
+        audience = answers["kind"]
+        probabilities = audience["probabilities"]
+        if not math.isclose(sum(probabilities.values()), 1.0, abs_tol=0.025):
+            raise ValueError("TypeSafe returned an invalid audience distribution")
     except (ClientLookupError, OSError, ValueError) as exc:
         return {
             "slug": slug,
@@ -175,18 +178,17 @@ def score(
             "metadata_warning": warning,
         }
 
-    fit_probabilities = answers["fit"]["probabilities"]
-    fit = fit_probabilities["fit"]
-    probabilities = answers["kind"]["probabilities"]
+    fit = answers["fit"]
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
     irrelevant = irrelevant_mass(probabilities)
     relevant = probabilities["core"] + probabilities["adjacent"]
     verdict, reason = "model", "insufficient routing confidence"
     shadow = {}
-    if answers["fit"]["choice"] == "unsure" or winner(fit_probabilities) in (None, "unsure"):
-        reason = "fit unsure or tied"
-    elif answers["kind"]["choice"] == "unknown" or winner(probabilities) in (None, "unknown"):
+    # Apply the existing audience certainty floor before either automatic route.
+    if audience["confidence"] < KIND_PROBABILITY:
+        reason = "audience confidence below routing threshold"
+    elif audience["choice"] == "unknown" or winner(probabilities) in (None, "unknown"):
         reason = "audience unsure or tied"
     elif fit <= LOW_FIT or irrelevant >= KIND_PROBABILITY:
         if state["evidence_status"]["truncated"]:

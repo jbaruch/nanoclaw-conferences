@@ -3,6 +3,7 @@
 import importlib.util
 import io
 import json
+import os
 import socket
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,9 @@ SCRIPTS = ROOT / "skills/check-cfps/scripts"
 
 @pytest.fixture
 def gate(monkeypatch):
-    monkeypatch.setattr(Path, "home", lambda: ROOT)
+    provider_home = os.environ.get("CFP_JEV_TEST_HOME")
+    if provider_home:
+        monkeypatch.setattr(Path, "home", lambda: Path(provider_home))
     monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location(
         "cfp_relevance_test", SCRIPTS / "relevance-gate.py"
@@ -37,16 +40,11 @@ def distribution(kind="core", chance=0.99):
 
 def answer(fit, kind="core", chance=0.99):
     return {
-        "fit": {
-            "type": "choice",
-            "choice": "fit" if fit >= 0.5 else "poor_fit",
-            "confidence": max(fit, 1 - fit),
-            "probabilities": {"fit": fit, "poor_fit": 1 - fit, "unsure": 0},
-        },
+        "fit": {"type": "noul", "noul": fit},
         "kind": {
             "type": "choice",
             "choice": kind,
-            "confidence": 0.0,
+            "confidence": 1.0,
             "probabilities": distribution(kind, chance),
         },
     }
@@ -321,18 +319,38 @@ def test_unavailable_provider_response_routes_to_sonnet(gate, status, body):
 def test_lookup_missing_and_pinned_symlinks_fail_closed(gate, monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     link = tmp_path / "jev-client.py"
-    link.symlink_to(ROOT / ".tessl/plugins/jbaruch/coding-policy/skills/jev/jev-client.py")
+    stale = tmp_path / ".tessl/plugins/jbaruch/coding-policy/skills/jev/jev-client.py"
+    stale.parent.mkdir(parents=True)
+    stale.write_text('raise AssertionError("undeclared client imported")')
+    link.symlink_to(stale)
 
     def never_send(*_):
         pytest.fail("lookup failure reached the network")
 
-    for pin, reason in ((None, "missing"), (link, "nonsymlink")):
+    for pin, reason in (
+        (None, "missing"),
+        (link, "nonsymlink"),
+        (Path("jev-client.py"), "must be absolute"),
+    ):
         result = gate.score({"slug": "edition"}, "p", "c", client_path=pin, transport=never_send)
         assert result["verdict"] == "model"
         assert reason in result["reason"]
 
 
-def test_provider_label_and_confidence_do_not_decide_the_route(gate):
+def test_launcher_pin_is_the_only_lookup_when_supplied(gate, monkeypatch, tmp_path):
+    pinned = Path(gate.load_jev().__file__)
+    row = {"slug": "edition"}
+    transport = transport_for(lambda _: answer(0.95))
+    missing = gate.score(row, "p", "c", client_path=tmp_path / "missing.py", transport=transport)
+    assert missing["verdict"] == "model"
+    assert "client is missing" in missing["reason"]
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    result = gate.score(row, "p", "c", client_path=pinned, transport=transport)
+    assert result["verdict"] == "open"
+
+
+def test_audience_probability_mass_decides_route_after_confidence_check(gate):
     response = answer(0.95)
     response["kind"].update(choice="not_dev", confidence=1.0)
     result = gate.score(
@@ -351,9 +369,11 @@ def test_provider_label_and_confidence_do_not_decide_the_route(gate):
     [
         {},
         {"core": 1},
+        {"core": 0.9, "adjacent": 0.8, "off_topic": 0.7, "not_dev": 0.7, "unknown": 0},
+        distribution(chance=0.9) | {"adjacent": 0},
     ],
 )
-def test_incomplete_or_indeterminate_distributions_go_to_the_model(gate, values):
+def test_incomplete_or_unnormalized_distributions_go_to_the_model(gate, values):
     response = answer(0.95)
     response["kind"]["probabilities"] = values
     result = gate.score(
@@ -364,6 +384,9 @@ def test_incomplete_or_indeterminate_distributions_go_to_the_model(gate, values)
         fetch=lambda url: {"description": "", "warning": ""},
     )
     assert result["verdict"] == "model"
+    assert "Jev unavailable" in result["reason"]
+    if values.keys() == distribution().keys():
+        assert "invalid audience distribution" in result["reason"]
 
 
 @pytest.mark.parametrize(
@@ -603,22 +626,35 @@ def test_evidence_preserves_required_fields_and_reports_incomplete_pages(gate):
 
 
 @pytest.mark.parametrize(
-    "values,kind,verdict,reason",
+    "fit,kind,confidence,verdict,reason",
     [
-        ((0.85, 0.05, 0.1), "core", "open", "routing band met"),
-        ((0.35, 0.65, 0.0), "adjacent", "dismiss", "routing band met"),
-        ((0.05, 0.15, 0.80), "off_topic", "model", "fit unsure or tied"),
-        ((0.1, 0.45, 0.45), "core", "model", "fit unsure or tied"),
-        ((0.85, 0.1, 0.05), "unknown", "model", "audience unsure or tied"),
-        ((0.35, 0.55, 0.1), "not_dev", "dismiss", "routing band met"),
+        (0.85, "core", 0.80, "open", "routing band met"),
+        (0.35, "adjacent", 0.80, "dismiss", "routing band met"),
+        (0.95, "core", 0.79, "model", "audience confidence below routing threshold"),
+        (0.20, "core", 0.79, "model", "audience confidence below routing threshold"),
+        (0.95, "off_topic", 0.79, "model", "audience confidence below routing threshold"),
+        (0.20, "unknown", 1.0, "model", "audience unsure or tied"),
     ],
 )
-def test_fit_choice_routes_in_production(gate, values, kind, verdict, reason):
-    response = answer(values[0], kind)
-    response["fit"]["probabilities"] = dict(zip(("fit", "poor_fit", "unsure"), values, strict=True))
-    result = gate.score({"slug": "edition"}, "p", "c", transport=transport_for(lambda _: response))
+def test_live_requests_use_deployed_questions_and_record_uncertainty(
+    gate, fit, kind, confidence, verdict, reason
+):
+    response = answer(fit, kind)
+    response["kind"]["confidence"] = confidence
+
+    def transport(url, body, headers, timeout):
+        questions = json.loads(body)["questions"]
+        assert questions["fit"]["type"] == "noul"
+        assert questions["fit"]["instructions"].startswith("Is this conference a good place")
+        assert questions["kind"]["instructions"] == (
+            "How does the conference's audience relate to this speaker's topics?"
+        )
+        return transport_for(lambda _: response)(url, body, headers, timeout)
+
+    result = gate.score({"slug": "edition"}, "p", "c", transport=transport, shadow_batch=None)
     assert result["verdict"] == verdict
     assert result["decision_reason"] == reason
+    assert "shadow" not in result
 
 
 @pytest.mark.parametrize("same_url", [False, True])
