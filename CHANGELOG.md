@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.29 — 2026-12-14
+
+- Merge: CI green; both bots APPROVED at e9797fa8; independent Factory security re-review: remaining finding advisory (see PR comment). Fixes the CFP gate's Jev client lookup and transport in production. (#148)
+
 ## 0.2.28 — 2026-12-14
 
 - Merge: CI green; both bots APPROVED at 7a740cca; independent Factory re-review at 7a740cca: no defects. Simplified per the design review (owner precedent): standard Jev client and replay tool, with production behavior unchanged. The new question stays offline until real-case replay and owner approval. (#146)
