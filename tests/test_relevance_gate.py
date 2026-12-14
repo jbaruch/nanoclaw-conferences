@@ -75,10 +75,11 @@ def transport_for(respond):
 )
 def test_routes_use_fit_kind_and_uncertainty(gate, fit, kind, chance, verdict):
     result = gate.score(
-        {"slug": "edition"},
+        {"slug": "edition", "website": "https://conference.example"},
         "p",
         "c",
         transport=transport_for(lambda _: answer(fit, kind, chance)),
+        fetch=lambda _: {"description": "Conference programme", "warning": ""},
     )
     assert result["verdict"] == verdict
 
@@ -356,11 +357,11 @@ def test_v1_routes_ignore_provider_label_and_confidence(gate, fit, verdict, labe
     response = answer(fit)
     response["kind"].update(choice=label, confidence=confidence)
     result = gate.score(
-        {"slug": "conf"},
+        {"slug": "conf", "cfp_url": "https://cfp.example"},
         "profile",
         "criteria",
         transport=transport_for(lambda state: response),
-        fetch=lambda url: {"description": "", "warning": ""},
+        fetch=lambda url: {"description": "Call for proposals", "warning": ""},
     )
     assert result["verdict"] == verdict and result["kind"] == "core"
     assert result["probabilities"] == distribution()
@@ -391,13 +392,23 @@ def test_incomplete_or_unnormalized_distributions_go_to_the_model(gate, values):
         assert "invalid audience distribution" in result["reason"]
 
 
-def test_v1_request_and_failed_preview_match_deployed_contract(gate):
+@pytest.mark.parametrize(
+    "description,warning,review_reason",
+    [
+        ("", "website metadata unavailable", "website evidence unavailable"),
+        ("", "", "website evidence unavailable"),
+        ("Conference homepage", "", "CFP page was not fetched"),
+    ],
+)
+def test_v1_request_routes_missing_page_evidence_to_sonnet(
+    gate, description, warning, review_reason
+):
     fetched = []
     requests = []
 
     def fetch(url):
         fetched.append(url)
-        return {"description": "", "warning": "website metadata unavailable"}
+        return {"description": description, "warning": warning}
 
     def transport(_url, body, headers, timeout):
         requests.append(json.loads(body))
@@ -455,16 +466,20 @@ def test_v1_request_and_failed_preview_match_deployed_contract(gate):
                 },
             },
             "state": {
-                "candidate": {"website": "https://conference.example", "website_description": ""},
+                "candidate": {
+                    "website": "https://conference.example",
+                    "website_description": description,
+                },
                 "speaker_profile": "profile",
                 "relevance_criteria": "criteria",
             },
         }
     ]
-    assert result["verdict"] == "dismiss"
-    assert result["metadata_warning"] == "website metadata unavailable"
+    assert result["verdict"] == "model"
+    assert result["metadata_warning"] == warning
     assert (
-        result["reason"] == "Dismissed: Jev relevance v1: fit=0.350, kind=core, probability=0.990"
+        result["reason"] == f"Sonnet review: {review_reason}. Jev relevance v1: fit=0.350, "
+        "kind=core, probability=0.990"
     )
 
 

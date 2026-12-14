@@ -183,7 +183,9 @@ def score(
             "metadata_warning": "",
         }
     evidence = {key: candidate[key] for key in FIELDS if key in candidate}
-    meta = (fetch or metadata)(candidate.get("website") or candidate.get("cfp_url") or "")
+    cfp_url = candidate.get("cfp_url")
+    preview_url = candidate.get("website") or cfp_url or ""
+    meta = (fetch or metadata)(preview_url)
     evidence["website_description"] = meta["description"]
     state = {"candidate": evidence, "speaker_profile": profile, "relevance_criteria": criteria}
     try:
@@ -203,6 +205,14 @@ def score(
         }
     kind = max(probabilities, key=lambda label: probabilities[label])
     kind_probability = probabilities[kind]
+    review_reason = ""
+    if verdict == "dismiss":
+        if not meta["description"].strip():
+            review_reason = "Sonnet review: website evidence unavailable. "
+        elif cfp_url and cfp_url != preview_url:
+            review_reason = "Sonnet review: CFP page was not fetched. "
+        if review_reason:
+            verdict = "model"
     prefix = "Dismissed: " if verdict == "dismiss" else ""
     return {
         "slug": slug,
@@ -214,7 +224,7 @@ def score(
         "metadata_warning": meta["warning"],
         "evidence": evidence,
         "reason": (
-            f"{prefix}Jev relevance v1: fit={fit:.3f}, "
+            f"{review_reason}{prefix}Jev relevance v1: fit={fit:.3f}, "
             f"kind={kind}, probability={kind_probability:.3f}"
         ),
     }
