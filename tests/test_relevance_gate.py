@@ -789,13 +789,15 @@ def test_replay_rejects_extra_answer_keys(gate, monkeypatch, tmp_path, invalid_s
 
 
 @pytest.mark.parametrize("shadow_active", [False, True])
-@pytest.mark.parametrize("evidence_truncated", [False, True])
+@pytest.mark.parametrize(
+    "evidence_truncated,page_unavailable", [(False, False), (True, False), (False, True)]
+)
 @pytest.mark.parametrize("proposed_abstains", [False, True])
-def test_replay_matches_live_truncation_override(
-    gate, tmp_path, shadow_active, evidence_truncated, proposed_abstains
+def test_replay_matches_live_evidence_overrides(
+    gate, tmp_path, shadow_active, evidence_truncated, page_unavailable, proposed_abstains
 ):
-    old = answer(0.2, "off_topic")
-    new = answer(0.2, "off_topic")
+    old = answer(0.2, "off_topic", 0.95)
+    new = answer(0.2, "off_topic", 0.95)
     new["fit"] = {
         "type": "choice",
         "probabilities": {
@@ -804,12 +806,20 @@ def test_replay_matches_live_truncation_override(
             "unsure": 0.7 if proposed_abstains else 0.1,
         },
     }
+    website = "https://example.org"
+    cfp_url = f"{website}/cfp"
+
+    def fetch(url):
+        if url == cfp_url and page_unavailable:
+            return {"description": "", "warning": "website HTTP 503"}
+        return {"description": "CFP", "truncated": evidence_truncated}
+
     live = gate.score(
-        {"slug": "edition", "website": "https://example.org"},
+        {"slug": "edition", "website": website, "cfp_url": cfp_url},
         "p",
         "c",
         ask=lambda _: old,
-        fetch=lambda _: {"description": "CFP", "truncated": evidence_truncated},
+        fetch=fetch,
         shadow_batch="a" * 32 if shadow_active else None,
     )
     path = tmp_path / "cases.jsonl"
@@ -821,6 +831,7 @@ def test_replay_matches_live_truncation_override(
                 "new_answers": new,
                 "shadow_active": shadow_active,
                 "evidence_truncated": evidence_truncated,
+                "page_unavailable": page_unavailable,
             }
         )
         + "\n"
@@ -832,8 +843,8 @@ def test_replay_matches_live_truncation_override(
     )
     assert result.returncode == 0, result.stderr
     replay = json.loads(result.stdout)
-    expected_live = "model" if evidence_truncated else "dismiss"
-    expected_proposed = "model" if evidence_truncated or proposed_abstains else "dismiss"
+    expected_live = "model" if evidence_truncated or page_unavailable else "dismiss"
+    expected_proposed = "model" if expected_live == "model" or proposed_abstains else "dismiss"
     assert replay["old"]["verdict"] == live["verdict"] == expected_live
     assert replay["new"]["verdict"] == expected_proposed
     assert replay["flipped"] == (expected_live != expected_proposed)
@@ -845,6 +856,7 @@ def test_replay_matches_live_truncation_override(
         (None, 1),
         ('{"slug":"bad"}\n', 2),
         ('{"slug":"bad","old_answers":null,"new_answers":null,"evidence_truncated":1}\n', 2),
+        ('{"slug":"bad","old_answers":null,"new_answers":null,"page_unavailable":1}\n', 2),
     ],
 )
 def test_replay_input_failures(tmp_path, content, exit_code):

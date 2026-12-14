@@ -217,9 +217,12 @@ def evaluate_answers(answers: dict, *, legacy: bool = False) -> dict:
     }
 
 
-def effective_verdict(result: dict, *, shadow_active: bool, evidence_truncated: bool) -> str:
+def effective_verdict(
+    result: dict, *, shadow_active: bool, evidence_truncated: bool, page_unavailable: bool
+) -> str:
     if result["verdict"] == "dismiss" and (
         evidence_truncated
+        or page_unavailable
         or (shadow_active and irrelevant_mass(result["probabilities"]) < KIND_PROBABILITY)
     ):
         return "model"
@@ -270,14 +273,16 @@ def score(
     evidence_truncated = bool(state["evidence_status"]["truncated"])
     page_unavailable = bool((website_url or cfp_url) and warning) and not evidence_truncated
     verdict = effective_verdict(
-        result, shadow_active=bool(shadow_batch), evidence_truncated=evidence_truncated
+        result,
+        shadow_active=bool(shadow_batch),
+        evidence_truncated=evidence_truncated,
+        page_unavailable=page_unavailable,
     )
-    if page_unavailable and result["verdict"] == "dismiss":
-        verdict = "model"
-        result["decision_reason"] = "page metadata unavailable; review required"
     redirected = verdict != result["verdict"]
     if redirected and evidence_truncated:
         result["decision_reason"] = "truncated evidence requires review"
+    elif redirected and page_unavailable:
+        result["decision_reason"] = "page metadata unavailable; review required"
     fit = result["fit"]
     probabilities = result["probabilities"]
     kind = max(probabilities, key=lambda label: probabilities[label])

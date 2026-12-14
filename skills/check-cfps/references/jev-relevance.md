@@ -78,7 +78,9 @@ Write one JSONL object per case with `slug`, `old_answers` and
 `new_answers`. Record an unavailable response as JSON null. Set
 `shadow_active` to true to compare the effective routes during the shadow
 window. Set `evidence_truncated` to true when the shared packet has any
-fields listed in `evidence_status.truncated`. Both flags default to false.
+fields listed in `evidence_status.truncated`. Set `page_unavailable` to true
+when a fetch for a supplied website or CFP URL produced a metadata warning.
+All flags default to false.
 
 ```bash
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/replay-relevance.py recorded-cases.jsonl
