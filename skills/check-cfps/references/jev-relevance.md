@@ -3,7 +3,7 @@
 After the geo gate and Tiers 1–2, pipe the remaining candidate objects to:
 
 ```bash
-TYPESAFE_API_KEY=onecli-managed python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance-gate.py
+python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance-gate.py
 ```
 
 Each object needs `slug`. Include available `name`, `description`, `tags`,
@@ -24,12 +24,13 @@ The initial evaluation is recorded in `skills/check-cfps/references/jev-calibrat
 
 The gate loads `jev-client.py` from the installed `jbaruch/coding-policy`
 Jev skill. A trusted launcher can pass its installed absolute path with
-`--jev-client`. Otherwise the gate searches the Jev Client Contract’s ACR adapter
+`--jev-client` or `JEV_CLIENT_PATH`. The CLI option takes precedence. With
+neither pin, the gate searches the Jev Client Contract’s ACR adapter
 directories under the launcher’s home directory. A missing or unusable
 installation sends the candidate to Sonnet with a recorded reason.
 
-The command supplies a non-secret OneCLI placeholder through the environment;
-the gateway injects the vaulted key. Outside NanoClaw, supply the real key
+In NanoClaw, the standard client uses the OneCLI proxy and the gateway
+injects the vaulted key. For direct requests, supply the real key
 through the process environment. Do not put it in the host project `.env`.
 Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
 (docstring, `route` and named constants);

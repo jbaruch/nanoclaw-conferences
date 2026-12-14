@@ -28,6 +28,7 @@ import math
 import os
 import subprocess
 import sys
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -71,6 +72,8 @@ class JevUnavailable(Exception):
 
 def load_jev(pinned: Path | None = None):
     """Use a trusted launcher pin, or search HOME outside the worker checkout."""
+    if pinned is None and (launcher_pin := os.environ.get("JEV_CLIENT_PATH")):
+        pinned = Path(launcher_pin)
     if pinned is None:
         home = Path.home()
         candidates = [
@@ -101,12 +104,18 @@ def load_jev(pinned: Path | None = None):
 def ask_jev(state: dict, *, client_path: Path | None, transport) -> dict:
     """Send the approved v1 request through the installed client."""
     key = os.environ.get("TYPESAFE_API_KEY", "")
-    if not key or any(char.isspace() for char in key):
+    if any(char.isspace() for char in key):
         raise JevUnavailable("set TYPESAFE_API_KEY in the process environment")
     request = {"state": state, "model": MODEL, "questions": QUESTIONS}
-    if key in json.dumps(request, ensure_ascii=False, allow_nan=False):
+    if key and key in json.dumps(request, ensure_ascii=False, allow_nan=False):
         raise JevUnavailable("remove the API credential from the classifier state")
     client = load_jev(client_path)
+    if not key:
+        endpoint = urllib.request.Request(client.ENDPOINT)
+        if not urllib.request.getproxies().get(endpoint.type) or urllib.request.proxy_bypass(
+            endpoint.host
+        ):
+            raise JevUnavailable("set TYPESAFE_API_KEY or configure OneCLI for the TypeSafe host")
     try:
         return client.ask(
             state, QUESTIONS, model=MODEL, timeout=REQUEST_SECONDS, transport=transport

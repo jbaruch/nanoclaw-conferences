@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import subprocess
+import urllib.request
 from email.message import Message
 from pathlib import Path
 
@@ -18,6 +19,7 @@ SCRIPTS = ROOT / "skills/check-cfps/scripts"
 @pytest.fixture
 def gate(monkeypatch):
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-key")
+    monkeypatch.delenv("JEV_CLIENT_PATH", raising=False)
     provider_home = os.environ.get("CFP_JEV_TEST_HOME")
     if provider_home:
         monkeypatch.setattr(Path, "home", lambda: Path(provider_home))
@@ -345,9 +347,22 @@ def test_launcher_pin_is_the_only_lookup_when_supplied(gate, monkeypatch, tmp_pa
     assert missing["verdict"] == "model"
     assert "client is missing" in missing["reason"]
 
+    monkeypatch.setenv("JEV_CLIENT_PATH", "relative.py")
+    invalid = gate.score(row, "p", "c", transport=transport)
+    assert invalid["verdict"] == "model"
+    assert "must be absolute" in invalid["reason"]
+    assert gate.score(row, "p", "c", client_path=pinned, transport=transport)["verdict"] == "open"
+
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    result = gate.score(row, "p", "c", client_path=pinned, transport=transport)
-    assert result["verdict"] == "open"
+    monkeypatch.setenv("JEV_CLIENT_PATH", str(pinned))
+    assert gate.score(row, "p", "c", transport=transport)["verdict"] == "open"
+
+    link = tmp_path / "jev-client.py"
+    link.symlink_to(pinned)
+    monkeypatch.setenv("JEV_CLIENT_PATH", str(link))
+    invalid = gate.score(row, "p", "c", transport=transport)
+    assert invalid["verdict"] == "model"
+    assert "nonsymlink" in invalid["reason"]
 
 
 @pytest.mark.parametrize("fit,verdict", [(0.85, "open"), (0.35, "dismiss"), (0.36, "model")])
@@ -483,13 +498,56 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
     )
 
 
-def test_missing_credential_falls_back_without_request(gate, monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY")
+@pytest.mark.parametrize(
+    "key,proxy,bypass,status,verdict",
+    [
+        ("fixture-key", "", "", 200, "open"),
+        ("", "http://proxy.example:8080", "othertypesafe.ai", 200, "open"),
+        ("", "http://proxy.example:8080", "", 401, "model"),
+        ("", "", "", None, "model"),
+        ("", "http://proxy.example:8080", ".typesafe.ai", None, "model"),
+        ("", "http://proxy.example:8080", "*", None, "model"),
+    ],
+)
+def test_typesafe_credential_and_proxy_routing(
+    gate, monkeypatch, key, proxy, bypass, status, verdict
+):
+    for name in tuple(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.setenv("NO_PROXY", bypass)
+    monkeypatch.setattr(urllib.request, "getproxies", urllib.request.getproxies_environment)
+    if key:
+        monkeypatch.setenv("TYPESAFE_API_KEY", key)
+    else:
+        monkeypatch.delenv("TYPESAFE_API_KEY")
+    client = gate.load_jev()
+    monkeypatch.setattr(gate, "load_jev", lambda _: client)
+    requests = []
+
+    def transport(url, body, headers, timeout):
+        assert status is not None, "keyless request reached the transport"
+        requests.append(headers.get("Authorization"))
+        return status, json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
+
+    monkeypatch.setattr(client, "urllib_transport", transport)
+    result = gate.score({"slug": "edition"}, "profile", "criteria")
+    assert requests == ([] if status is None else [f"Bearer {key}" if key else None])
+    assert result["verdict"] == verdict
+    if status is None:
+        assert "set TYPESAFE_API_KEY or configure OneCLI" in result["reason"]
+    if status == 401:
+        assert "no key was injected" in result["reason"]
+
+
+def test_malformed_credential_falls_back_without_request(gate, monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "bad key")
     result = gate.score(
         {"slug": "edition"},
         "profile",
         "criteria",
-        transport=lambda *_: pytest.fail("missing credential reached the network"),
+        transport=lambda *_: pytest.fail("malformed credential reached the network"),
     )
     assert result["verdict"] == "model"
     assert "set TYPESAFE_API_KEY" in result["reason"]
