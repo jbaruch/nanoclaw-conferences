@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.31 — 2026-12-16
+
+- chore: commit the Tessl-managed AGENTS.md and CLAUDE.md stubs (#151)
+
 ## 0.2.30 — 2026-12-16
 
 - chore(git): ignore the node_modules symlink in worktrees (#149)
