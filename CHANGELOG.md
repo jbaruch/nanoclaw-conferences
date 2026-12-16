@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.30 — 2026-12-16
+
+- chore(git): ignore the node_modules symlink in worktrees (#149)
+
 ## 0.2.29 — 2026-12-14
 
 - Merge: CI green; both bots APPROVED at e9797fa8; independent Factory security re-review: remaining finding advisory (see PR comment). Fixes the CFP gate's Jev client lookup and transport in production. (#148)
