@@ -139,6 +139,33 @@ def test_source_matches_url_host_empty_inputs(dedup_by_url):
 # ---------------------------------------------------------------------------
 
 
+def test_newer_schema_collision_aborts_entire_dedup(dedup_by_url, tmp_path, capsys):
+    state_path = tmp_path / "cfp-state.json"
+    url = "https://sessionize.com/conf-2026"
+    original = json.dumps(
+        {
+            "other-a": {"cfp_url": "https://sessionize.com/other"},
+            "other-b": {"cfp_url": "https://sessionize.com/other"},
+            "sent-2026": {"cfp_url": url, "status": "sent", "schema_version": 2},
+            "future-2026": {
+                "cfp_url": url,
+                "schema_version": 3,
+                "future_evidence": {"source": "confirmation"},
+            },
+        }
+    ).encode("utf-8")
+    state_path.write_bytes(original)
+
+    rc = dedup_by_url.main(["--state-path", str(state_path)])
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert captured.out == ""
+    assert "'future-2026' uses schema version 3" in captured.err
+    assert "Upgrade the check-cfps plugin" in captured.err
+    assert state_path.read_bytes() == original
+
+
 def test_missing_state_file_is_no_op_exit_0(dedup_by_url, tmp_path, capsys):
     """No state file at the configured path is a documented no-op:
     exit 0 with zero counters and stderr diagnostic."""

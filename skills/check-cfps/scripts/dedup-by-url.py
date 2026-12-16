@@ -49,6 +49,8 @@ This script collapses such duplicates in a single pass:
 Idempotent. A second run sees no remaining collisions and is a no-op.
 The read-modify-write runs under the shared advisory lock (state_lock.py)
 so concurrent writers cannot lose updates.
+If a merge group contains a newer schema version, the entire pass aborts
+without writing state.
 
 Usage:
   python3 dedup-by-url.py [--state-path /path/to/cfp-state.json]
@@ -67,7 +69,7 @@ Each `<merge-record>`:
   {"url": "<normalised>", "winner": "<slug>", "losers": ["<slug>", ...]}
 
 Exit 0 on success (including state-file-not-found, which is a no-op).
-Exit 1 on read/write failure (with diagnostic on stderr).
+Exit 1 on read/write failure or unsupported schema (with diagnostic on stderr).
 """
 
 import argparse
@@ -80,25 +82,18 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def _load_state_lock():
-    """Reuse the shared advisory-lock module from the sibling
-    state_lock.py so the cfp-state write discipline has exactly one
-    definition (same reuse pattern as backfill-name.py's
-    `_load_dedup_helpers`)."""
-    sibling = Path(__file__).with_name("state_lock.py")
-    spec = importlib.util.spec_from_file_location("_cfps_state_lock", sibling)
+def _load_sibling(name: str):
+    sibling = Path(__file__).with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, sibling)
     if spec is None or spec.loader is None:
-        raise ImportError(
-            f"cannot load state_lock.py from {sibling}: the check-cfps script "
-            "bundle looks incomplete — restore the sibling module next to "
-            "dedup-by-url.py (or reinstall the plugin) and retry"
-        )
+        raise ImportError(f"cannot load {sibling}; restore the CFP script bundle")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-state_lock = _load_state_lock()
+state_lock = _load_sibling("state_lock")
+cfp_lifecycle = _load_sibling("cfp_lifecycle")
 
 DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 
@@ -268,6 +263,7 @@ def dedup(state: dict) -> dict:
     fields_inherited = 0
     skipped_multi_user_actioned = 0
     merges: list[dict] = []
+    merge_groups: list[tuple[str, str, list[str]]] = []
 
     for normalised_url, slugs in by_url.items():
         if len(slugs) < 2:
@@ -281,7 +277,18 @@ def dedup(state: dict) -> dict:
             )
             continue
         assert winner is not None  # _pick_winner only returns None with skip=True
+        for slug in slugs:
+            version = state[slug].get("schema_version", 0)
+            if type(version) is int and version > cfp_lifecycle.SCHEMA_VERSION:
+                raise ValueError(
+                    f"{slug!r} uses schema version {version} (supported through "
+                    f"{cfp_lifecycle.SCHEMA_VERSION}). "
+                    "Upgrade the check-cfps plugin before retrying."
+                )
         losers = sorted(s for s in slugs if s != winner)
+        merge_groups.append((normalised_url, winner, losers))
+
+    for normalised_url, winner, losers in merge_groups:
         winner_entry = state[winner]
         winner_actioned = winner_entry.get("user_actioned") is True
         winner_sticky = winner_entry.get("shown_in_brief") is True
@@ -480,7 +487,11 @@ def main(argv: list[str]) -> int:
             if state is None:
                 return err
 
-            result = dedup(state)
+            try:
+                result = dedup(state)
+            except ValueError as exc:
+                sys.stderr.write(f"dedup-by-url: {exc}\n")
+                return 1
 
             if result["slugs_dropped"] > 0:
                 try:
