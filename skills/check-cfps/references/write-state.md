@@ -17,7 +17,7 @@ printf '%s\n' "<entry-1.cfp_url>" "<entry-2.cfp_url>" ... \
   | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup
 ```
 
-Reads newline-separated URLs from stdin; emits `{<input_url>: <existing_slug_or_null>}` JSON. For every non-null value, rewrite that entry's key in the in-memory set to the returned slug. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Idempotent.
+The JSON result maps each URL to a slug, null, or a list of matching slugs. If any value is a list, stop Step 8 before rewriting any keys or committing. Report the ambiguous URL and matching editions for manual review. For every string value, rewrite that entry's key in the in-memory set to the returned slug. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Idempotent.
 
 Then apply priority rules (earlier wins):
 

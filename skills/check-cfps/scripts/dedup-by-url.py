@@ -355,9 +355,9 @@ def _atomic_write(target: Path, state: dict) -> None:
         raise
 
 
-def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
+def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | list[str] | None]:
     """Map each candidate URL to the existing state slug whose
-    `cfp_url` normalises to the same `<host><path>`, or `None` when no
+    `cfp_url` normalises to the same `<host><path>`, a sorted list for ambiguity, or `None` when no
     state entry collides. Used by Step 8 of `check-cfps` after the
     in-place dedup pass: in-memory candidates from Steps 2–4 may have
     been derived to slugs that differ from existing-state keys, so
@@ -370,7 +370,7 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
     Underscore-prefixed config keys and non-dict entries are skipped
     (matches the dedup-mode contract).
     """
-    by_url: dict[str, str] = {}
+    by_url: dict[str, list[str]] = {}
     for slug, entry in state.items():
         if slug.startswith("_"):
             continue
@@ -379,15 +379,8 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
         normalised = normalise_url(entry.get("cfp_url"))
         if not normalised:
             continue
-        # First slug wins under repeated normalised collisions — but
-        # `lookup` is meant to be called AFTER the dedup pass that
-        # eliminates intra-state collisions, so this shouldn't fire
-        # in practice. Defensive: deterministic alphabetical
-        # tiebreak so re-runs don't drift.
-        existing = by_url.get(normalised)
-        if existing is None or slug < existing:
-            by_url[normalised] = slug
-    result: dict[str, str | None] = {}
+        by_url.setdefault(normalised, []).append(slug)
+    result: dict[str, str | list[str] | None] = {}
     for url in candidate_urls:
         if not isinstance(url, str):
             result[str(url)] = None
@@ -396,7 +389,8 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
         if normalised is None:
             result[url] = None
             continue
-        result[url] = by_url.get(normalised)
+        matches = by_url.get(normalised, [])
+        result[url] = sorted(matches) if len(matches) > 1 else next(iter(matches), None)
     return result
 
 
@@ -436,7 +430,7 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help=(
             "Read newline-separated candidate URLs from stdin (blank lines "
-            "skipped) and emit `{<input_url>: <existing_slug_or_null>}` JSON "
+            "skipped) and emit `{<input_url>: <slug_list_or_null>}` JSON "
             "to stdout instead of running the dedup pass. Used by Step 8 of "
             "check-cfps to delegate the deterministic candidate-key rewrite "
             "to the script per coding-policy: script-delegation."

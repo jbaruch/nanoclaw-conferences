@@ -1,6 +1,7 @@
 import io
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -162,3 +163,42 @@ def test_dedup_keeps_edition_with_intent(commit_state, state, dedup_by_url):
     assert dedup_by_url.main(["--state-path", str(state)]) == 0
     assert set(json.loads(state.read_text())) == {EDITION}
     assert read(state)["lifecycle"]["stage"] == "intent"
+
+
+@pytest.mark.parametrize("future_on_disk", [True, False])
+def test_future_schema_refuses_entire_discovery_commit(
+    commit_state, state, monkeypatch, capsys, future_on_disk
+):
+    future = {"schema_version": 3, "future_evidence": "notice-a"}
+    if future_on_disk:
+        state.write_text(json.dumps({EDITION: future}))
+    before = state.read_bytes()
+    proposal = {"ridge-2025": {}, EDITION: {} if future_on_disk else future}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(proposal)))
+    assert commit_state.main(["--state", str(state)]) == 1
+    diagnostic = capsys.readouterr().err
+    assert EDITION in diagnostic and "Upgrade the state writer" in diagnostic
+    assert state.read_bytes() == before
+
+
+def test_lookup_reports_retained_editions(dedup_by_url, state, monkeypatch, capsys):
+    url = "https://lantern-ridge.example/cfp"
+    editions = ["ridge-2027", "ridge-2026"]
+    state.write_text(json.dumps({slug: {"cfp_url": url, "status": "sent"} for slug in editions}))
+    args = ["--state-path", str(state)]
+    assert dedup_by_url.main(args) == 0
+    capsys.readouterr()
+    monkeypatch.setattr("sys.stdin", io.StringIO(url))
+    assert dedup_by_url.main([*args, "--lookup"]) == 0
+    assert json.loads(capsys.readouterr().out) == {url: sorted(editions)}
+    procedure = Path(__file__).resolve().parents[1] / "skills/check-cfps/references/write-state.md"
+    assert "stop Step 8 before rewriting any keys or committing" in procedure.read_text()
+
+
+def test_schema_contract_requires_readers_first():
+    contract = Path(__file__).resolve().parents[1] / "skills/check-cfps/state-schema.md"
+    text = " ".join(contract.read_text().split())
+    assert (
+        "Readers accepting both versions 1 and 2 must be deployed before the writer "
+        "switches to version 2" in text
+    )

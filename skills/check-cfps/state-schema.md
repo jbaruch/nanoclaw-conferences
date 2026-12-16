@@ -91,5 +91,6 @@ diagnostic and leaves the file intact.
 - Discovery readers use the existing discovery fields and heartbeat.
   Lifecycle readers use version 2 and treat older rows as lacking usable
   lifecycle state until the owner migrates them. Readers treat unsupported
-  newer versions as unavailable and leave migration to the owner. A reader
-  with an existing version gate can accept versions 1 and 2 during rollout.
+  newer versions as unavailable and leave migration to the owner.
+- Readers accepting both versions 1 and 2 must be deployed before the writer
+  switches to version 2, including before the first migration or transition.

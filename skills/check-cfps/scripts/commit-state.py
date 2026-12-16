@@ -305,6 +305,14 @@ def main(argv=None) -> int:
             skipped_changed: list[str] = []
             for slug, record in working_set.items():
                 on_disk = state.get(slug)
+                for candidate in (on_disk, record):
+                    if isinstance(candidate, dict):
+                        version = candidate.get("schema_version", 0)
+                        if type(version) is int and version > cfp_lifecycle.SCHEMA_VERSION:
+                            raise ValueError(
+                                f"{slug!r} uses schema version {version}. "
+                                "Upgrade the state writer before retrying."
+                            )
                 # Commit-time re-check against the FRESH read: the agent's
                 # copy may predate a user action taken mid-run.
                 if (
