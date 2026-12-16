@@ -1,6 +1,6 @@
 # cfp-state.json — State Management
 
-Referenced from `check-cfps` SKILL.md ("State Management"). Full schema lives at `/workspace/group/cfp-state.json`; relevance criteria at `/workspace/group/RELEVANCE-CRITERIA.md`.
+Referenced from the check-cfps skill. See the [CFP state schema](../state-schema.md) for the lifecycle format and reader and writer contract.
 
 ## Status values
 
@@ -14,16 +14,16 @@ Referenced from `check-cfps` SKILL.md ("State Management"). Full schema lives at
 
 ## User feedback actions
 
-Every state update below MUST also set `user_actioned: true`. Offering submission choices is not a state update.
+Discovery decisions set `user_actioned: true`. The lifecycle command sets it when it records submission. Offering submission choices leaves state untouched.
 
 | User input | Action |
 |-----------|-------|
-| «подавай на [conf]» / "submit to [conf]" | Follow the proposal-selection flow below before submitting. |
-| "sent to [conf]" / "submitted to [conf]" | `status: sent`, `user_actioned: true`, update `updated` |
+| «подавай на [conf]» / "submit to [conf]" | Record explicit intent through the transition command, then follow the proposal-selection flow below. |
+| "sent to [conf]" / "submitted to [conf]" | Record a submitted transition for each known talk. Use the edition alone when titles are unknown. |
 | "not interested [conf]" / "skip [conf]" | `status: dismissed`, `user_actioned: true` |
 | "remind me [N] days before deadline [conf]" | `status: remind`, `remind_before_days: N`, `user_actioned: true` |
 | "remind me about [conf] in a week" | `status: remind`, `remind_before_days: 7`, `user_actioned: true` |
-| "show again [conf]" | remove entry from cfp-state.json (clears `user_actioned`) |
+| "show again [conf]" | Clear the discovery decision. Retain edition records that contain lifecycle evidence. |
 
 ### Select talks for this CFP
 
@@ -56,18 +56,17 @@ Priorities live at `/workspace/group/cfp-priorities.json` — operator-owned, sa
 
 Tagging is two-stage (jbaruch/nanoclaw-admin#308): the deterministic prefilter `scripts/match-priorities.py` consumes CFP records and emits each one's `proposed_interests`; Step 6's LLM then arbitrates — REMOVE what a `note` excludes or the description contradicts, ADD content-only matches with no proposal (e.g. "Confitura" → `java`). The prefilter never applies `note` exclusions or no-hit additions; those are judgment. The matching predicates are the script's contract — see the `match-priorities.py` top-of-file docstring.
 
-## Schema version & ownership
+## Lifecycle writes
 
-Every CFP record carries its own `schema_version` (currently `1`, introduced with `matched_interests` in jbaruch/nanoclaw-admin#308) so a shape change is auditable per `coding-policy: stateful-artifacts`.
+The check-cfps skill owns migration and lifecycle writes. Step 8 invokes
+`scripts/stamp-schema-version.py` to migrate the file, including prior submissions.
+Discovery writes preserve the current lifecycle fields under the shared state lock.
 
-- **Owner / single writer-migrator:** `check-cfps`. Its Step 8 write phase runs `scripts/stamp-schema-version.py` — a deterministic, idempotent stamper that sets `schema_version` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`), so one run reliably migrates the whole file (replacing LLM hand-stamping). `schema_version` is the one owner-metadata field exempt from the "preserve `user_actioned` entirely" rule; the user-owned decision fields stay untouched. The same run reconciles `matched_interests` (tag, clear, or preserve per the rules above).
-- **Reader** (`morning-brief-cfp.py`): a non-owner reader. Per `stateful-artifacts`, a record whose `schema_version != 1` (including a legacy record with no version) is "no usable prior state" — skipped, not surfaced, until `check-cfps` migrates it. The reader never migrates; it tallies skipped records to stderr. `--mark-shown` only touches records that passed the gate and preserves their `schema_version` in place.
-- **Other readers** (`dedup-by-url.py`, `system-audit.py`): operate on version-independent structural fields (`cfp_url`/slug dedup, script inventory), not the `matched_interests` shape, so this version does not gate them.
-- **Migration window:** a pre-#308 file has no `schema_version` on any record; until `check-cfps` next runs (nightly housekeeping or a manual invocation) the reader surfaces no CFPs. `check-cfps`'s deterministic stamper brings every record to `1` on its next run, after which the reader resumes. No data rewrite beyond the stamp is needed — absent `matched_interests` on a version-1 record is already the pinned default.
-
-## Submitted CFPs
-
-`nightly-cfp-sync/scripts/mark-submitted.py` turns confirmation mail into `status: sent`, `user_actioned: true` and `submitted_talks`, a list of talk titles, through `commit-state.py`. To answer "what did we submit for these dates?", read the `sent` records and their `conf_date`. The mail is the proof: a submission with no confirmation mail is marked by hand as above.
+Use `scripts/commit-state.py --transition` with the edition slug and, for talk-level
+transitions, its stable talk key. Supply the evidence date when known. Automated
+relevance approval only changes discovery status. Submission confirmations still
+flow through the same committer and keep `status: sent` and `submitted_talks`
+available for existing readers.
 
 ## Freshness heartbeat — `_last_checked`
 
@@ -77,24 +76,4 @@ Top-level `_`-prefixed config field (not a CFP record). The UTC ISO-8601 instant
 - **Distinct from the wrapper cursor:** `nightly-cfp-sync-cursor.json` `last_run` records when the *wrapper* last fired (gates cadence); `_last_checked` records when *check-cfps itself* last ran, including direct (non-wrapper) invocations. Both exist on purpose.
 - A frozen `_last_checked` (older than the longest expected gap between runs) means the pipeline genuinely stopped running — a real alert.
 
-## State format example
-
-```json
-{
-  "_last_checked": "2026-06-13T11:36:13Z",
-  "_blocked_prefixes": ["devopsdays", "blockchain", "web3", "crypto", "gaming", "unity3d", "unreal engine", "salesforce", "sap", "sharepoint"],
-  "all-things-open-2026": {
-    "schema_version": 1,
-    "status": "open",
-    "name": "All Things Open 2026",
-    "city": "Raleigh, NC, USA",
-    "conf_date": "Oct 18-20",
-    "deadline": "2026-03-31",
-    "cfp_url": "https://allthingsopen.org/call-for-papers",
-    "updated": "2026-03-31",
-    "last_verified": "2026-03-31",
-    "matched_interests": ["java"],
-    "bot_notes": "General open-source dev conf with broad audience; typically has Java/JVM content"
-  }
-}
-```
+See the [CFP state schema](../state-schema.md) for an edition example.

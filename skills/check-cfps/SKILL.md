@@ -298,4 +298,4 @@ If `existing_verify_failed > 0`, append a short user-visible warning naming the 
 
 ## State Management
 
-See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. Schema: `/workspace/group/cfp-state.json`; criteria: `/workspace/group/RELEVANCE-CRITERIA.md`.
+See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. See [state-schema.md](state-schema.md) for the CFP lifecycle fields and transition command.

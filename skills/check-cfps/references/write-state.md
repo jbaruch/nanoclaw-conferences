@@ -53,7 +53,7 @@ Then apply priority rules (earlier wins):
    python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py
    ```
 
-   It stamps `schema_version: 1` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`, `remind`), idempotently, and rewrites the file only when something changed. Output: `{"total": M, "stamped": N}`. A non-zero exit means the state file is missing/unreadable — surface it.
+   The stamper migrates legacy records to schema version 2 and initializes their known submissions. It rewrites the file only when a record changes and prints `{"total": M, "stamped": N}`. Surface any non-zero exit.
 
 12. Do NOT hand-write the top-level `_last_checked`. After stamping schema versions, run the deterministic freshness stamper — the single writer of `_last_checked`:
 

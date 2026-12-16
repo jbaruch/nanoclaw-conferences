@@ -481,7 +481,7 @@ def test_multiple_user_actioned_on_same_url_skipped(dedup_by_url, tmp_path, caps
     assert payload["groups_merged"] == 0
     assert payload["slugs_dropped"] == 0
     assert payload["skipped_multi_user_actioned"] == 1
-    assert "multiple user_actioned" in captured.err
+    assert "multiple protected" in captured.err
 
     state = _read_state(state_path)
     # Both entries still present.

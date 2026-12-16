@@ -41,6 +41,10 @@ JSON object from stdin and emits its fingerprint mapping without opening the
 state file. It is mutually exclusive with --expected-digests. Complete guarded
 writes with the owner's stamp-schema-version.py; snapshot mode has no writes.
 
+--transition KIND EDITION records lifecycle evidence for an existing edition
+and prints its revision and whether the state changed. See state-schema.md
+for transition arguments and replay rules.
+
 Exit 0 on success; exit 1 with a stderr diagnostic on malformed stdin,
 `_`-prefixed or non-dict payload entries, unreadable state, write
 failure, or lock failure.
@@ -57,25 +61,18 @@ import tempfile
 from pathlib import Path
 
 
-def _load_state_lock():
-    """Reuse the shared advisory-lock module from the sibling
-    state_lock.py so the cfp-state write discipline has exactly one
-    definition (same reuse pattern as backfill-name.py's
-    `_load_dedup_helpers`)."""
-    sibling = Path(__file__).with_name("state_lock.py")
-    spec = importlib.util.spec_from_file_location("_cfps_state_lock", sibling)
+def _load_sibling(name):
+    sibling = Path(__file__).with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, sibling)
     if spec is None or spec.loader is None:
-        raise ImportError(
-            f"cannot load state_lock.py from {sibling}: the check-cfps script "
-            "bundle looks incomplete — restore the sibling module next to "
-            "commit-state.py (or reinstall the plugin) and retry"
-        )
+        raise ImportError(f"cannot load {sibling}; restore the CFP script bundle")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-state_lock = _load_state_lock()
+state_lock = _load_sibling("state_lock")
+cfp_lifecycle = _load_sibling("cfp_lifecycle")
 
 DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 
@@ -124,6 +121,64 @@ def record_digest(record: object) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _preserve_lifecycle(on_disk, proposed, confirmed):
+    current = on_disk if isinstance(on_disk, dict) else {}
+    record = {
+        key: value for key, value in proposed.items() if key not in ("schema_version", "lifecycle")
+    }
+    if "schema_version" in current:
+        record["schema_version"] = current["schema_version"]
+    if "lifecycle" in current:
+        record["lifecycle"] = current["lifecycle"]
+    if current.get("status") == "sent":
+        for key in ("status", "user_actioned", "submitted_talks"):
+            if key in current:
+                record[key] = current[key]
+    if proposed.get("status") == "sent":
+        if confirmed and current:
+            record = {
+                **current,
+                **{key: proposed[key] for key in ("updated", "user_actioned") if key in proposed},
+            }
+        # Seed from the on-disk record before applying incoming submission evidence.
+        record.pop("submitted_talks", None)
+        if current.get("status") == "sent" and "submitted_talks" in current:
+            record["submitted_talks"] = current["submitted_talks"]
+        if current.get("status") != "sent":
+            record["status"] = current.get("status", "open")
+        cfp_lifecycle.merge_legacy_submission(record, cfp_lifecycle.submission_titles(proposed))
+    return record
+
+
+def _commit_transition(args):
+    kind, edition = args.transition
+    try:
+        if kind not in cfp_lifecycle.TRANSITIONS or not edition.strip() or edition.startswith("_"):
+            raise ValueError("supply a supported transition and an edition slug")
+        with state_lock.locked(args.state):
+            state = json.loads(args.state.read_text(encoding="utf-8"))
+            record = state.get(edition) if isinstance(state, dict) else None
+            if not isinstance(record, dict):
+                raise ValueError("supply the slug of an existing edition record")
+            changed = cfp_lifecycle.record_transition(
+                record,
+                kind,
+                talk_key=args.talk,
+                title=args.title,
+                source=args.source,
+                day=args.date,
+                reason=args.reason,
+            )
+            if changed:
+                _atomic_write_json(args.state, state)
+            result = {"changed": changed, "revision": record["lifecycle"]["revision"]}
+    except (OSError, ValueError, state_lock.LockError) as exc:
+        sys.stderr.write(f"commit-state: cannot record transition: {exc}\n")
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Commit the Step 8 working set to cfp-state.json under the advisory lock."
@@ -143,7 +198,21 @@ def main(argv=None) -> int:
         action="store_true",
         help="Emit source fingerprints from stdin; no state access",
     )
+    mode.add_argument("--transition", nargs=2, metavar=("KIND", "EDITION"))
+    parser.add_argument("--talk")
+    parser.add_argument("--title")
+    parser.add_argument("--source")
+    parser.add_argument("--date")
+    parser.add_argument("--reason", choices=cfp_lifecycle.DROP_REASONS)
     args = parser.parse_args(argv)
+    if args.transition:
+        if args.submission_confirmed:
+            parser.error("--submission-confirmed is for working-set commits")
+        return _commit_transition(args)
+    if any(
+        value is not None for value in (args.talk, args.title, args.source, args.date, args.reason)
+    ):
+        parser.error("transition options require --transition")
 
     raw = sys.stdin.read()
     try:
@@ -257,6 +326,7 @@ def main(argv=None) -> int:
                     if actual != expected[slug]:
                         skipped_changed.append(slug)
                         continue
+                record = _preserve_lifecycle(on_disk, record, args.submission_confirmed)
                 state[slug] = record
                 written += 1
 
@@ -280,7 +350,7 @@ def main(argv=None) -> int:
                 "skipped_user_actioned": skipped_user_actioned,
                 "total_records": total,
             }
-    except state_lock.LockError as exc:
+    except (ValueError, state_lock.LockError) as exc:
         sys.stderr.write(f"commit-state: {exc}\n")
         return 1
 

@@ -1,0 +1,164 @@
+import io
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+EDITION = "lantern-ridge-2024"
+
+
+@pytest.fixture
+def state(tmp_path):
+    path = tmp_path / "cfp-state.json"
+    path.write_text(json.dumps({EDITION: {"status": "approved", "schema_version": 1}}))
+    return path
+
+
+def read(path):
+    return json.loads(path.read_text())[EDITION]
+
+
+def transition(commit_state, path, kind, *options):
+    return commit_state.main(["--state", str(path), "--transition", kind, EDITION, *options])
+
+
+def submit(commit_state, path, key, title):
+    return transition(commit_state, path, "submitted", "--talk", key, "--title", title)
+
+
+def test_approval_is_distinct_from_intent(commit_state, stamp_schema_version, state):
+    assert stamp_schema_version.main(["--state", str(state)]) == 0
+    assert "lifecycle" not in read(state)
+    assert transition(commit_state, state, "intent", "--date", "2024-02-01") == 0
+    assert read(state)["status"] == "approved"
+    assert read(state)["lifecycle"]["intent"] == {"date": "2024-02-01"}
+
+
+def test_mixed_outcomes_and_rejection_threshold(commit_state, state):
+    assert submit(commit_state, state, "maps", "Maps of the Moss") == 0
+    assert submit(commit_state, state, "stones", "Songs of the Stones") == 0
+    assert (
+        transition(commit_state, state, "rejected", "--talk", "maps", "--source", "notice-a") == 0
+    )
+    assert read(state)["lifecycle"]["stage"] == "submitted"
+    assert (
+        transition(commit_state, state, "rejected", "--talk", "stones", "--source", "notice-b") == 0
+    )
+    assert read(state)["lifecycle"]["stage"] == "rejected"
+    assert (
+        transition(commit_state, state, "accepted", "--talk", "stones", "--source", "notice-c") == 0
+    )
+    assert read(state)["lifecycle"]["stage"] == "accepted"
+    assert read(state)["status"] == "sent"
+    assert read(state)["submitted_talks"] == ["Maps of the Moss", "Songs of the Stones"]
+
+
+def test_replay_after_delivery_preserves_revision(commit_state, state):
+    assert submit(commit_state, state, "maps", "Maps of the Moss") == 0
+    accepted = ("--talk", "maps", "--source", "notice-a", "--date", "2024-03-01")
+    assert transition(commit_state, state, "accepted", *accepted) == 0
+    assert (
+        transition(commit_state, state, "delivered", "--talk", "maps", "--date", "2024-05-02") == 0
+    )
+    before = state.read_bytes()
+    assert transition(commit_state, state, "accepted", *accepted) == 0
+    assert state.read_bytes() == before
+    lifecycle = read(state)["lifecycle"]
+    assert lifecycle["revision"] == 3
+    assert lifecycle["talks"]["maps"]["delivered"] == {"date": "2024-05-02"}
+
+
+def test_migrates_legacy_submission_without_inferred_evidence(stamp_schema_version, state):
+    titles = ["Maps of the Moss", "Songs of the Stones"]
+    state.write_text(
+        json.dumps(
+            {
+                EDITION: {
+                    "status": "sent",
+                    "submitted_talks": titles,
+                    "schema_version": 1,
+                    "updated": "2024-01-31",
+                    "user_actioned": True,
+                }
+            }
+        )
+    )
+    assert stamp_schema_version.main(["--state", str(state)]) == 0
+    record = read(state)
+    assert record["schema_version"] == 2
+    assert record["submitted_talks"] == titles
+    assert record["lifecycle"] == {
+        "stage": "submitted",
+        "revision": 0,
+        "submitted": {},
+        "talks": {title: {"title": title, "submitted": {}} for title in titles},
+    }
+
+
+def test_concurrent_updates_to_same_edition(commit_state, state_lock, state):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        with state_lock.locked(state):
+            first = pool.submit(submit, commit_state, state, "maps", "Maps of the Moss")
+            second = pool.submit(submit, commit_state, state, "stones", "Songs of the Stones")
+        assert first.result(timeout=10) == second.result(timeout=10) == 0
+    lifecycle = read(state)["lifecycle"]
+    assert set(lifecycle["talks"]) == {"maps", "stones"}
+    assert lifecycle["revision"] == 2
+
+
+def test_drop_is_explicit_and_replayable(commit_state, state):
+    assert transition(commit_state, state, "intent") == 0
+    drop = ("--reason", "not_submitted", "--date", "2024-02-04")
+    assert transition(commit_state, state, "dropped", *drop) == 0
+    assert transition(commit_state, state, "dropped", *drop) == 0
+    record = read(state)
+    assert record["status"] == "approved"
+    assert record["lifecycle"]["stage"] == "dropped"
+    assert record["lifecycle"]["dropped"] == {"reason": "not_submitted", "date": "2024-02-04"}
+    assert record["lifecycle"]["revision"] == 2
+
+
+def test_confirmed_submission_merges_titles_against_fresh_edition(commit_state, state, monkeypatch):
+    assert submit(commit_state, state, "maps", "Maps of the Moss") == 0
+    assert (
+        transition(commit_state, state, "accepted", "--talk", "maps", "--source", "notice-a") == 0
+    )
+    proposal = {EDITION: {"status": "sent", "submitted_talks": ["Songs of the Stones"]}}
+    digests = state.with_name("expected.json")
+    digests.write_text(json.dumps({EDITION: commit_state.record_digest(read(state))}))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(proposal)))
+    assert (
+        commit_state.main(
+            ["--state", str(state), "--submission-confirmed", "--expected-digests", str(digests)]
+        )
+        == 0
+    )
+    record = read(state)
+    assert record["submitted_talks"] == ["Maps of the Moss", "Songs of the Stones"]
+    assert record["lifecycle"]["stage"] == "accepted"
+    assert record["lifecycle"]["talks"]["maps"]["outcome"]["source"] == "notice-a"
+    assert record["lifecycle"]["revision"] == 3
+
+
+def test_discovery_refresh_preserves_intent(commit_state, state, monkeypatch):
+    assert transition(commit_state, state, "intent") == 0
+    stale = {EDITION: {"status": "open", "schema_version": 1}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(stale)))
+    assert commit_state.main(["--state", str(state)]) == 0
+    record = read(state)
+    assert record["status"] == "open"
+    assert record["schema_version"] == 2
+    assert record["lifecycle"]["intent"] == {}
+    assert record["lifecycle"]["revision"] == 1
+
+
+def test_dedup_keeps_edition_with_intent(commit_state, state, dedup_by_url):
+    url = "https://lantern-ridge.example/cfp"
+    records = json.loads(state.read_text())
+    records[EDITION]["cfp_url"] = url
+    records["ridge-2024"] = {"cfp_url": url, "shown_in_brief": True}
+    state.write_text(json.dumps(records))
+    assert transition(commit_state, state, "intent") == 0
+    assert dedup_by_url.main(["--state-path", str(state)]) == 0
+    assert set(json.loads(state.read_text())) == {EDITION}
+    assert read(state)["lifecycle"]["stage"] == "intent"

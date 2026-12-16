@@ -59,7 +59,7 @@ Output (stdout, JSON last line):
     "slugs_dropped":    <int>,   # losers removed
     "notes_merged":     <int>,   # losers whose bot_notes were appended to the winner
     "fields_inherited": <int>,   # missing winner fields filled from losers
-    "skipped_multi_user_actioned": <int>,  # groups with >1 user_actioned entries (manual review)
+    "skipped_multi_user_actioned": <int>,  # groups with multiple protected entries
     "merges":           [<merge-record>]   # per-group provenance
   }
 
@@ -216,11 +216,17 @@ def _pick_winner(slugs: list[str], state: dict) -> tuple[str | None, bool]:
          (jbaruch/nanoclaw-conferences#25).
       e) Alphabetically-earliest slug — deterministic tiebreak.
     """
-    user_actioned = [s for s in slugs if state[s].get("user_actioned") is True]
-    if len(user_actioned) > 1:
+    protected = [
+        slug
+        for slug in slugs
+        if state[slug].get("user_actioned") is True
+        or state[slug].get("status") == "sent"
+        or "lifecycle" in state[slug]
+    ]
+    if len(protected) > 1:
         return None, True
-    if len(user_actioned) == 1:
-        return user_actioned[0], False
+    if protected:
+        return protected[0], False
     # Sticky preservation: prefer a `shown_in_brief: true` entry so
     # the sticky `status` + `bot_notes` semantics survive the dedup
     # without a special-case carry-over rule.
@@ -270,7 +276,7 @@ def dedup(state: dict) -> dict:
         if skip:
             skipped_multi_user_actioned += 1
             sys.stderr.write(
-                f"dedup-by-url: skipping {normalised_url}: multiple user_actioned "
+                f"dedup-by-url: skipping {normalised_url}: multiple protected "
                 f"entries {sorted(slugs)}; manual review needed\n"
             )
             continue

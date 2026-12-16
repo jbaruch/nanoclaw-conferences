@@ -217,7 +217,7 @@ def test_concurrent_writer_update_survives_commit(commit_state, state_lock, tmp_
     assert not thread.is_alive(), "commit-state never acquired the lock"
 
     final = _read(state_path)
-    assert final["mine-2026"] == {"status": "sent"}
+    assert final["mine-2026"]["status"] == "sent"
     assert final["theirs-2026"] == {"status": "open"}
 
 
@@ -494,7 +494,7 @@ def test_guarded_new_record_feeds_owner_schema_stamper(
     assert _out(capsys)["written"] == 1
     assert stamp_schema_version.main(["--state", str(state_path)]) == 0
     assert _out(capsys) == {"total": 1, "stamped": 1}
-    assert _read(state_path)["new"] == {"status": "open", "schema_version": 1}
+    assert _read(state_path)["new"] == {"status": "open", "schema_version": 2}
 
 
 if __name__ == "__main__":
