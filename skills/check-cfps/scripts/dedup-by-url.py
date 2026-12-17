@@ -409,10 +409,11 @@ def _lookup_working_set(state: dict) -> int:
     ambiguous_urls = {
         url: sorted(slugs) for url, slugs in _slugs_by_url(state).items() if len(slugs) > 1
     }
+    ambiguous_slugs = {slug for slugs in ambiguous_urls.values() for slug in slugs}
     eligible = {
         slug: row
         for slug, row in entries.items()
-        if normalise_url(row.get("cfp_url")) not in ambiguous_urls
+        if slug not in ambiguous_slugs and normalise_url(row.get("cfp_url")) not in ambiguous_urls
     }
     urls = [row["cfp_url"] for row in eligible.values() if isinstance(row.get("cfp_url"), str)]
     print(
@@ -469,7 +470,7 @@ def main(argv: list[str]) -> int:
     mode.add_argument(
         "--lookup-working-set",
         action="store_true",
-        help="Read a JSON working set and filter ambiguous URL updates before Step 8 writes.",
+        help="Read a JSON working set and filter updates by ambiguous URL or edition slug.",
     )
     args = parser.parse_args(argv)
 

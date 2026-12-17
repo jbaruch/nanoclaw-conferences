@@ -193,8 +193,15 @@ def test_lookup_reports_retained_editions(dedup_by_url, state, monkeypatch, caps
     assert json.loads(capsys.readouterr().out) == {url: sorted(editions)}
 
 
-def test_ambiguous_url_does_not_block_step_8_commit(
-    dedup_by_url, commit_state, state, monkeypatch, capsys
+@pytest.mark.parametrize("include_unrelated_update", [False, True])
+def test_step_8_leaves_ambiguous_legacy_editions_unstamped(
+    dedup_by_url,
+    commit_state,
+    stamp_schema_version,
+    state,
+    monkeypatch,
+    capsys,
+    include_unrelated_update,
 ):
     shared_url = "https://lantern-ridge.example/cfp"
     normal_url = "https://mountain-pass.example/cfp"
@@ -203,7 +210,10 @@ def test_ambiguous_url_does_not_block_step_8_commit(
         "ridge-2027": {"cfp_url": shared_url, "status": "sent", "bot_notes": "Second edition"},
     }
     normal = {"cfp_url": normal_url, "status": "open", "bot_notes": "Old notes"}
-    state.write_text(json.dumps({**retained, "mountain-pass": normal}))
+    state.write_text(
+        json.dumps({**retained, "mountain-pass": normal} if include_unrelated_update else retained)
+    )
+    before = state.read_bytes()
     args = ["--state-path", str(state)]
     assert dedup_by_url.main(args) == 0
     assert json.loads(capsys.readouterr().out)["skipped_multi_user_actioned"] == 1
@@ -212,21 +222,63 @@ def test_ambiguous_url_does_not_block_step_8_commit(
     proposal = {
         "ridge-2026": {**retained["ridge-2026"], "bot_notes": "Do not overwrite"},
         "ridge-alias": {"cfp_url": f"{shared_url}/?ref=feed", "status": "open"},
-        "mountain-pass": update,
     }
+    if include_unrelated_update:
+        proposal["mountain-pass"] = update
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(proposal)))
     assert dedup_by_url.main([*args, "--lookup-working-set"]) == 0
     prepared = json.loads(capsys.readouterr().out)
     assert prepared["ambiguous_urls"] == {"lantern-ridge.example/cfp": sorted(retained)}
-    assert prepared["lookup"] == {normal_url: "mountain-pass"}
-    assert prepared["entries"] == {"mountain-pass": update}
+    assert prepared["lookup"] == ({normal_url: "mountain-pass"} if include_unrelated_update else {})
+    assert prepared["entries"] == ({"mountain-pass": update} if include_unrelated_update else {})
 
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(prepared["entries"])))
     assert commit_state.main(["--state", str(state)]) == 0
-    assert json.loads(capsys.readouterr().out)["written"] == 1
+    assert json.loads(capsys.readouterr().out)["written"] == int(include_unrelated_update)
     assert dedup_by_url.main(args) == 0
     assert json.loads(capsys.readouterr().out)["slugs_dropped"] == 0
-    assert json.loads(state.read_text()) == {**retained, "mountain-pass": update}
+    excluded = [
+        f"--exclude-slug={slug}" for slugs in prepared["ambiguous_urls"].values() for slug in slugs
+    ]
+    assert stamp_schema_version.main(["--state", str(state), *excluded]) == 0
+    assert json.loads(capsys.readouterr().out)["stamped"] == int(include_unrelated_update)
+    if include_unrelated_update:
+        assert json.loads(state.read_text()) == {
+            **retained,
+            "mountain-pass": {**update, "schema_version": 2},
+        }
+    else:
+        assert state.read_bytes() == before
+
+
+def test_step_8_skips_new_url_for_ambiguous_target(
+    dedup_by_url, commit_state, state, monkeypatch, capsys
+):
+    shared_url = "https://lantern-ridge.example/cfp"
+    retained = {
+        slug: {"cfp_url": shared_url, "status": "open", "lifecycle": {"revision": 1}}
+        for slug in ("ridge-2026", "ridge-2027")
+    }
+    state.write_text(json.dumps(retained))
+    args = ["--state-path", str(state)]
+    assert dedup_by_url.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["skipped_multi_user_actioned"] == 1
+
+    proposal = {"ridge-2026": {"cfp_url": "https://lantern-ridge.example/new", "status": "open"}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(proposal)))
+    assert dedup_by_url.main([*args, "--lookup-working-set"]) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["ambiguous_urls"] == {"lantern-ridge.example/cfp": sorted(retained)}
+    assert prepared["entries"] == {}
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(prepared["entries"])))
+    assert commit_state.main(["--state", str(state)]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == 0
+    assert json.loads(state.read_text()) == retained
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert dedup_by_url.main([*args, "--lookup-working-set"]) == 0
+    assert json.loads(capsys.readouterr().out)["ambiguous_urls"] == prepared["ambiguous_urls"]
 
 
 def test_schema_contract_requires_readers_first():

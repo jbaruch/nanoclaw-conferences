@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Migrate CFP edition records under the shared state lock.
 
-Prints JSON with total and stamped counts. A failed migration leaves the
-state file intact and reports an actionable diagnostic.
+Repeat --exclude-slug for editions reserved for manual review. Prints JSON
+with total (including exclusions) and stamped counts. A failed migration
+leaves the state file intact and reports an actionable diagnostic.
 """
 
 import argparse
@@ -22,7 +23,7 @@ state_lock = commit_state.state_lock
 _atomic_write_json = commit_state._atomic_write_json
 
 
-def stamp(state):
+def stamp(state, excluded_slugs: set[str]):
     """Migrate edition records in-place and return total and migrated counts."""
     total = 0
     stamped = 0
@@ -30,7 +31,7 @@ def stamp(state):
         if slug.startswith("_") or not isinstance(entry, dict):
             continue
         total += 1
-        if commit_state.cfp_lifecycle.migrate(entry):
+        if slug not in excluded_slugs and commit_state.cfp_lifecycle.migrate(entry):
             stamped += 1
     return total, stamped
 
@@ -40,6 +41,9 @@ def main(argv=None):
         description="Stamp schema_version on every cfp-state record (owner migration)."
     )
     parser.add_argument("--state", type=Path, default=commit_state.DEFAULT_STATE_PATH)
+    parser.add_argument(
+        "--exclude-slug", action="append", default=[], help="Preserve this edition (repeatable)."
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -58,7 +62,7 @@ def main(argv=None):
                 )
                 return 1
 
-            total, stamped = stamp(state)
+            total, stamped = stamp(state, set(args.exclude_slug))
             if stamped:
                 try:
                     _atomic_write_json(args.state, state)

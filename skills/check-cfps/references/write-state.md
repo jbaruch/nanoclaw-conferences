@@ -19,13 +19,13 @@ printf '%s' '<working-set json>' \
   | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup-working-set
 ```
 
-On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the rest of the write. The helper excludes every update whose URL has multiple matches, including alternate spellings of the same URL. Include `ambiguous_urls` (normalized URL to matching edition slugs) once in Step 8's internal run report for manual review. The dedup passes also log these groups to stderr, so omit those stderr warnings from the run output.
+On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the proposal write. The helper excludes updates whose incoming URL has multiple matches, including alternate spellings of the same URL. It also excludes updates keyed by any slug in those groups, even when the incoming URL changed. Include `ambiguous_urls` (normalized URL to matching edition slugs) once in Step 8's internal run report for manual review. Keep this mapping for schema stamping in item 11. The dedup passes also log these groups to stderr, so omit those stderr warnings from the run output.
 
-For each remaining entry, `lookup` maps its URL to the existing slug or null. Rewrite the entry's key when a slug is returned and keep its key otherwise. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Continue through the commit and stampers even if every proposed update was skipped.
+For each remaining entry, `lookup` maps its URL to the existing slug or null. Rewrite the entry's key when a slug is returned and keep its key otherwise. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Continue through the commit and stampers with the schema exclusions in item 11, even if every proposed update was skipped.
 
 Then apply priority rules (earlier wins):
 
-1. **`user_actioned: true`** — preserve the entry's decision + metadata fields untouched: the bot does not refresh `updated`/`last_verified` (rules 5/6 apply only to entries actively written this run, not to preserved `user_actioned` ones) and does not re-tag `matched_interests`. The ONLY field stamped on these is `schema_version` (owner metadata, rule 10).
+1. **`user_actioned: true`** — preserve the entry's decision + metadata fields untouched: the bot does not refresh `updated`/`last_verified` (rules 5/6 apply only to entries actively written this run, not to preserved `user_actioned` ones) and does not re-tag `matched_interests`. Item 11 governs owner schema migration, including exclusions for ambiguous editions.
 2. **Sticky (`shown_in_brief: true`)** — preserve `status` and the relevance notes in `bot_notes`. Allowed updates: `deadline`, `city`, `conf_date`, `updated`, `last_verified`, `stale` + `⚠️ STALE DATA` prefix. The helper in item 9 applies the permitted exact-date warning update to these preserved notes. Exceptions: a Step 5 confirmed closed or online result, a Step 6 geo-gate `excluded` verdict, and a Step 6 Jev `dismiss` verdict override stickiness. The initial Step 6 backfill may also apply an evidenced Sonnet dismissal when the prior notes lack `Jev relevance v1:`; retain the prescribed dismissal prefix. A Jev outage or unresolved model case never overrides stickiness.
 3. **Existing `open`/`approved` without sticky** — update status, `bot_notes`, metadata. Downgrade-to-dismissed MUST set `status: "dismissed"`.
 4. **New entries** — write status and `bot_notes` from Steps 6–7. Inherit `_verified_this_run: true` from Step 5. New entries that fail Sessionize verification are dropped.
@@ -53,13 +53,14 @@ Then apply priority rules (earlier wins):
 
    On a non-zero dedup exit, surface the diagnostic and stop before stamping.
 
-11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper — the single source of stamping (owner migration per `references/state-management.md` "Schema version & ownership"):
+11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper (owner migration per `references/state-management.md` "Schema version & ownership"). Pass one `--exclude-slug=<slug>` argument for every slug in the lookup's `ambiguous_urls` mapping, even if the lookup returned no eligible entries. For example, for a group with `ridge-2026` and `ridge-2027`, run:
 
    ```bash
-   python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py
+   python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py \
+     --exclude-slug=ridge-2026 --exclude-slug=ridge-2027
    ```
 
-   The stamper migrates legacy records to schema version 2 and initializes their known submissions. It rewrites the file only when a record changes and prints `{"total": M, "stamped": N}`. Surface any non-zero exit.
+   Run the stamper without exclusion arguments when `ambiguous_urls` is empty. It migrates other legacy records to schema version 2 and initializes their known submissions. Excluded editions retain their stored schema and lifecycle fields. The stamper rewrites the file only when a record changes and prints `{"total": M, "stamped": N}`. Surface any non-zero exit.
 
 12. Do NOT hand-write the top-level `_last_checked`. After stamping schema versions, run the deterministic freshness stamper — the single writer of `_last_checked`:
 
