@@ -259,6 +259,8 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 
 `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
 
+Include the combined `ambiguous_urls` mapping from the write procedure in this report when it is non-empty. Each normalized URL and its matching edition slugs need manual review. In interactive mode, surface each group once in the output. In scheduled mode, the caller uses the report to send the notice.
+
 When the post-Step-5 receiver returned a non-empty `uncorroborated` list, include those edition URLs as `uncorroborated_x_leads` in this internal report even if no CFP qualifies for display. It means existing sources did not corroborate those leads, not that the calls are closed or that X discovery ran. Omit the field otherwise. Never render these URLs as verified CFPs or change the scheduled caller's notifications.
 
 ## Step 9 — Sort and format output
@@ -298,4 +300,4 @@ If `existing_verify_failed > 0`, append a short user-visible warning naming the 
 
 ## State Management
 
-See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. Schema: `/workspace/group/cfp-state.json`; criteria: `/workspace/group/RELEVANCE-CRITERIA.md`.
+See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. See [state-schema.md](state-schema.md) for the CFP lifecycle fields and transition command.

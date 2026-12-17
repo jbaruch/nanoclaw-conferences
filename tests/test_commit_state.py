@@ -21,6 +21,8 @@ cfp-state.json directly):
 
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 import threading
@@ -217,7 +219,7 @@ def test_concurrent_writer_update_survives_commit(commit_state, state_lock, tmp_
     assert not thread.is_alive(), "commit-state never acquired the lock"
 
     final = _read(state_path)
-    assert final["mine-2026"] == {"status": "sent"}
+    assert final["mine-2026"]["status"] == "sent"
     assert final["theirs-2026"] == {"status": "open"}
 
 
@@ -494,7 +496,7 @@ def test_guarded_new_record_feeds_owner_schema_stamper(
     assert _out(capsys)["written"] == 1
     assert stamp_schema_version.main(["--state", str(state_path)]) == 0
     assert _out(capsys) == {"total": 1, "stamped": 1}
-    assert _read(state_path)["new"] == {"status": "open", "schema_version": 1}
+    assert _read(state_path)["new"] == {"status": "open", "schema_version": 2}
 
 
 if __name__ == "__main__":
@@ -525,3 +527,51 @@ def test_a_confirmed_submission_overrides_an_earlier_owner_decision(tmp_path):
         check=True,
     )
     assert json.loads(state_path.read_text())["conf"]["status"] == "sent"
+
+
+def test_submission_report_only_includes_advanced_revisions(
+    commit_state, tmp_path, monkeypatch, capsys
+):
+    state_path = tmp_path / "cfp-state.json"
+    args = ["--state", str(state_path), "--submission-confirmed", "--report-committed"]
+    _stdin(monkeypatch, {"conf": {"status": "sent", "submitted_talks": ["A"]}})
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == [{"edition": "conf", "revision": 1}]
+
+    proposal = {"conf": {"status": "sent", "submitted_talks": ["A", "B"]}}
+    _stdin(monkeypatch, proposal)
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == [{"edition": "conf", "revision": 2}]
+    assert _read(state_path)["conf"]["lifecycle"]["revision"] == 2
+
+    _stdin(monkeypatch, proposal)
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == []
+
+
+def test_directory_sync_failure_prevents_reporting_committed_revisions(
+    commit_state, tmp_path, monkeypatch, capsys
+):
+    state_path = tmp_path / "cfp-state.json"
+    real_fsync = os.fsync
+
+    def fail_directory_sync(fd):
+        descriptor = os.fstat(fd)
+        if stat.S_ISDIR(descriptor.st_mode):
+            assert os.path.samestat(descriptor, tmp_path.stat())
+            assert _read(state_path)["conf"]["lifecycle"]["revision"] == 1
+            raise OSError("directory sync failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(commit_state.os, "fsync", fail_directory_sync)
+    _stdin(monkeypatch, {"conf": {"status": "sent", "submitted_talks": ["A"]}})
+
+    assert (
+        commit_state.main(
+            ["--state", str(state_path), "--submission-confirmed", "--report-committed"]
+        )
+        == 1
+    )
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "directory sync failed" in output.err

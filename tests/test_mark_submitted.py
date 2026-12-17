@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -219,7 +221,13 @@ def test_a_sent_event_with_that_title_is_not_rewritten_but_its_mail_leaves_the_i
     owner.STATE.write_text(json.dumps(state))
     before = saved(owner, "already")
     api = Gmail([mail("e1", "already@events.sessionize.com", "Talk A")])
-    assert owner.run(api, TODAY) == {"marked": [], "archived": 1, "unmatched": []}
+    committed = []
+    assert owner.run(api, TODAY, on_committed=lambda *pair: committed.append(pair)) == {
+        "marked": [],
+        "archived": 1,
+        "unmatched": [],
+    }
+    assert committed == []
     assert saved(owner, "already") == before
 
 
@@ -270,16 +278,114 @@ def test_a_confirmation_with_no_matching_cfp_stays_in_the_inbox_and_is_reported(
     assert api.archived == []
 
 
-def test_a_failed_state_write_archives_nothing(owner, monkeypatch):
+def test_a_failed_state_write_archives_nothing(owner):
     api = Gmail([mail("h1", "devsum-2027@events.sessionize.com", "A Talk")])
+    state = json.loads(owner.STATE.read_text())
+    state["devsum-2027"]["schema_version"] = 999
+    owner.STATE.write_text(json.dumps(state))
+    committed = []
 
-    def refuse(_updates):
-        raise RuntimeError("commit-state failed")
+    with pytest.raises(RuntimeError, match="commit-state failed"):
+        owner.run(api, TODAY, on_committed=lambda *pair: committed.append(pair))
+    assert committed == []
+    assert api.archived == []
 
-    monkeypatch.setattr(owner, "commit", refuse)
-    with pytest.raises(RuntimeError):
+
+def test_retry_syncs_visible_submission_before_archiving(owner, commit_state, monkeypatch):
+    slug = "devsum-2027"
+    api = Gmail([mail("h1", f"{slug}@events.sessionize.com", "A Talk")])
+    real_fsync = os.fsync
+    directory_synced = False
+
+    def fail_directory_sync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError("directory sync failed")
+        real_fsync(fd)
+
+    def track_directory_sync(fd):
+        nonlocal directory_synced
+        real_fsync(fd)
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            directory_synced = True
+
+    def archive_after_sync(method, path, **kwargs):
+        if method == "POST":
+            assert directory_synced
+        return api(method, path, **kwargs)
+
+    state = json.loads(owner.STATE.read_text())
+    state[slug].update(status="sent", submitted_talks=["A Talk"])
+    monkeypatch.setattr(os, "fsync", fail_directory_sync)
+    with pytest.raises(OSError, match="directory sync failed"):
+        commit_state._atomic_write_json(owner.STATE, state)
+    assert saved(owner, slug)["status"] == "sent"
+
+    with pytest.raises(OSError, match="directory sync failed"):
         owner.run(api, TODAY)
     assert api.archived == []
+
+    monkeypatch.setattr(os, "fsync", track_directory_sync)
+    assert owner.run(archive_after_sync, TODAY) == {"marked": [], "archived": 1, "unmatched": []}
+    assert api.archived == ["h1"]
+
+
+def test_committed_revisions_are_delivered_before_a_failed_archive(owner):
+    gmail = Gmail(
+        [
+            mail("a1", "devsum-2027@events.sessionize.com", "A Talk"),
+            mail("a2", "devsum-2027@events.sessionize.com", "Another Talk"),
+            mail("a3", "new-conf@events.sessionize.com", "A Talk"),
+        ]
+    )
+    committed = {}
+
+    def receive(edition, revision):
+        assert edition not in committed
+        assert revision == saved(owner, edition)["lifecycle"]["revision"]
+        committed[edition] = revision
+
+    def fail_archive(method, path, **kwargs):
+        if method == "POST":
+            assert committed == {"devsum-2027": 1, "new-conf": 1}
+            raise OSError("archive failed")
+        return gmail(method, path, **kwargs)
+
+    with pytest.raises(OSError, match="archive failed"):
+        owner.run(fail_archive, TODAY, on_committed=receive)
+    assert saved(owner, "devsum-2027")["submitted_talks"] == ["A Talk", "Another Talk"]
+    assert owner.run(gmail, TODAY, on_committed=receive)["archived"] == 3
+
+
+def test_first_callback_failure_keeps_both_commits_and_retry_only_archives(owner):
+    api = Gmail(
+        [
+            mail("a1", "devsum-2027@events.sessionize.com", "First Talk"),
+            mail("a2", "new-conf@events.sessionize.com", "Second Talk"),
+        ]
+    )
+    delivered = []
+
+    def fail_first(edition, revision):
+        delivered.append((edition, revision))
+        raise RuntimeError("callback failed")
+
+    with pytest.raises(RuntimeError, match="callback failed"):
+        owner.run(api, TODAY, on_committed=fail_first)
+
+    assert delivered == [("devsum-2027", 1)]
+    assert api.archived == []
+    for edition, title in [("devsum-2027", "First Talk"), ("new-conf", "Second Talk")]:
+        record = saved(owner, edition)
+        assert record["status"] == "sent"
+        assert record["submitted_talks"] == [title]
+        assert record["lifecycle"]["revision"] == 1
+
+    assert owner.run(api, TODAY, on_committed=fail_first) == {
+        "marked": [],
+        "archived": 2,
+        "unmatched": [],
+    }
+    assert api.archived == ["a1", "a2"]
 
 
 def test_an_approved_or_auto_dismissed_cfp_flips_to_sent(owner):

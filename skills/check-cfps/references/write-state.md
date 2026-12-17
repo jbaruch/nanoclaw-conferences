@@ -8,20 +8,24 @@ Required procedure for check-cfps Step 8, in both scheduled and interactive mode
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py
 ```
 
-Winner selection, source-priority ranking, and merge-field inheritance are the script's contract — see the `scripts/dedup-by-url.py` docstring; do not re-derive them in prose. What the skill relies on: `user_actioned` entries always win and are never mutated, and priority-bearing source attribution plus the `name` survive the merge (jbaruch/nanoclaw-conferences#23/#25). Groups the script refuses to resolve are reported in `skipped_multi_user_actioned` (stderr detail) — surface them for manual review.
+On a non-zero exit, stop Step 8 before lookup or commit and surface the diagnostic. If a merge group contains a record with a newer schema version, dedup leaves the entire state file untouched. Upgrade the check-cfps plugin before retrying.
 
-Then for EVERY in-memory entry you are about to write — new candidates from Steps 2–4 AND stored rows carried through Steps 5–7 — invoke `--lookup` mode:
+Winner selection, source-priority ranking, and merge-field inheritance are the script's contract — see the `scripts/dedup-by-url.py` docstring; do not re-derive them in prose. What the skill relies on: `user_actioned` entries always win and are never mutated, and priority-bearing source attribution plus the `name` survive the merge (jbaruch/nanoclaw-conferences#23/#25). Groups with multiple protected editions are counted in `skipped_multi_user_actioned` and left for manual review. Use the structured lookup report below to surface these groups once per run.
+
+Pass the full in-memory working set as JSON (slug to record), including new candidates from Steps 2–4 and stored rows carried through Steps 5–7:
 
 ```bash
-printf '%s\n' "<entry-1.cfp_url>" "<entry-2.cfp_url>" ... \
-  | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup
+printf '%s' '<working-set json>' \
+  | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup-working-set
 ```
 
-Reads newline-separated URLs from stdin; emits `{<input_url>: <existing_slug_or_null>}` JSON. For every non-null value, rewrite that entry's key in the in-memory set to the returned slug. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Idempotent.
+On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the proposal write. The helper excludes updates whose incoming URL has multiple matches, including alternate spellings of the same URL. It also excludes updates keyed by any slug in those groups, even when the incoming URL changed. Keep the lookup's `ambiguous_urls` mapping (normalized URL to matching edition slugs) for item 10.
+
+For each remaining entry, `lookup` maps its URL to the existing slug or null. Rewrite the entry's key when a slug is returned and keep its key otherwise. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Continue through the commit and stampers with the schema exclusions in item 11, even if every proposed update was skipped.
 
 Then apply priority rules (earlier wins):
 
-1. **`user_actioned: true`** — preserve the entry's decision + metadata fields untouched: the bot does not refresh `updated`/`last_verified` (rules 5/6 apply only to entries actively written this run, not to preserved `user_actioned` ones) and does not re-tag `matched_interests`. The ONLY field stamped on these is `schema_version` (owner metadata, rule 10).
+1. **`user_actioned: true`** — preserve the entry's decision + metadata fields untouched: the bot does not refresh `updated`/`last_verified` (rules 5/6 apply only to entries actively written this run, not to preserved `user_actioned` ones) and does not re-tag `matched_interests`. Item 11 governs owner schema migration, including exclusions for ambiguous editions.
 2. **Sticky (`shown_in_brief: true`)** — preserve `status` and the relevance notes in `bot_notes`. Allowed updates: `deadline`, `city`, `conf_date`, `updated`, `last_verified`, `stale` + `⚠️ STALE DATA` prefix. The helper in item 9 applies the permitted exact-date warning update to these preserved notes. Exceptions: a Step 5 confirmed closed or online result, a Step 6 geo-gate `excluded` verdict, and a Step 6 Jev `dismiss` verdict override stickiness. The initial Step 6 backfill may also apply an evidenced Sonnet dismissal when the prior notes lack `Jev relevance v1:`; retain the prescribed dismissal prefix. A Jev outage or unresolved model case never overrides stickiness.
 3. **Existing `open`/`approved` without sticky** — update status, `bot_notes`, metadata. Downgrade-to-dismissed MUST set `status: "dismissed"`.
 4. **New entries** — write status and `bot_notes` from Steps 6–7. Inherit `_verified_this_run: true` from Step 5. New entries that fail Sessionize verification are dropped.
@@ -45,15 +49,18 @@ Then apply priority rules (earlier wins):
 
    Concurrent writers' updates to other slugs survive, and `user_actioned: true` is re-checked on disk at commit time so a mid-run user action is never overwritten — surface a non-zero `skipped_user_actioned` in the run report. Payload validation, the `_`-key refusal, and the output shape are the script's contract (`scripts/commit-state.py` docstring). Abort on non-zero exit.
 
-10. **Post-write dedup guard.** After the state write, re-run `dedup-by-url.py` (same invocation as the pre-write pass). This is the deterministic backstop against duplicate resurrection: if any write re-created a slug the pre-write dedup had merged away, this pass collapses it again before the stampers run, so on-disk state never ends a run with two slugs for one CFP (jbaruch/nanoclaw-conferences#24). A clean run reports `slugs_dropped: 0`; a non-zero count means the lookup rewrite above was missed — surface it in the run report.
+10. **Post-write dedup guard.** After the state write, re-run `dedup-by-url.py` (same invocation as the pre-write pass). This is the deterministic backstop against duplicate resurrection: if any write re-created a slug the pre-write dedup had merged away, this pass collapses it again before the stampers run (jbaruch/nanoclaw-conferences#24). Groups with multiple protected editions remain for manual review. A clean run reports `slugs_dropped: 0`; a non-zero count means the lookup rewrite above was missed — surface it in the run report.
 
-11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper — the single source of stamping (owner migration per `references/state-management.md` "Schema version & ownership"):
+   Surface the post-write pass's stderr even when it succeeds. On a non-zero exit, stop before stamping. On success, merge the post-write JSON's `ambiguous_urls` into the lookup mapping, keeping all edition slugs seen for each URL. A concurrent writer may have added a protected duplicate after lookup. Include the combined mapping once in Step 8's internal run report for manual review and use it for schema exclusions in item 11.
+
+11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper (owner migration per `references/state-management.md` "Lifecycle writes"). Pass one `--exclude-slug=<slug>` argument for every distinct slug in the combined `ambiguous_urls` mapping from item 10, even if the lookup returned no eligible entries. For example, for a group with `ridge-2026` and `ridge-2027`, run:
 
    ```bash
-   python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py
+   python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py \
+     --exclude-slug=ridge-2026 --exclude-slug=ridge-2027
    ```
 
-   It stamps `schema_version: 1` on EVERY record (incl. `user_actioned`, `dismissed`, `sent`, `remind`), idempotently, and rewrites the file only when something changed. Output: `{"total": M, "stamped": N}`. A non-zero exit means the state file is missing/unreadable — surface it.
+   Run the stamper without exclusion arguments when `ambiguous_urls` is empty. It migrates other legacy records to schema version 2 and initializes their known submissions. Excluded editions retain their stored schema and lifecycle fields. The stamper rewrites the file only when a record changes and prints `{"total": M, "stamped": N}`. Surface any non-zero exit.
 
 12. Do NOT hand-write the top-level `_last_checked`. After stamping schema versions, run the deterministic freshness stamper — the single writer of `_last_checked`:
 
@@ -103,3 +110,14 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version
 ```
 
 Abort on stamper failure. The guarded procedure grants no relevance verdict, freshness claim or operator authority. It does not advance the cadence cursor or freshness heartbeat.
+
+### Submission confirmation handoff
+
+For a `commit-state.py --submission-confirmed --report-committed` write, the
+stdout JSON includes a `committed` array such as
+`[{"edition": "example-2027", "revision": 2}]`. The writer captures each
+edition's final lifecycle revision under the state lock and reports it after
+the write succeeds. Each edition whose revision advanced appears once. Skipped
+records and replays that leave the lifecycle revision unchanged produce no
+entry. An empty array means no lifecycle revisions advanced. Omit
+`--report-committed` to keep the standard commit summary.

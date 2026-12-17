@@ -11,10 +11,18 @@ subject names OCX.
 
 No arguments. Exit 0 prints {"marked": [slugs], "archived": N, "unmatched": [senders]}.
 Exit 1: Gmail or state failure, with the cause on stderr; nothing further runs.
+
+Python callers can pass run(on_committed=callback). The callback receives
+(edition, revision) for each lifecycle revision advanced by the successful
+state commit, before any mail is archived. If a callback raises, the exception
+propagates and skips the remaining callbacks and all archive requests. The
+whole batch stays committed, so a retry can archive the confirmations without
+replaying their revision pairs.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -164,10 +172,30 @@ def plan(mails: list[dict], records: dict, today: str) -> tuple[dict, list[dict]
     return updates, archive, sorted(set(unmatched))
 
 
-def commit(updates: dict) -> None:
-    script = INSTALLED_COMMIT if INSTALLED_COMMIT.exists() else SOURCE_COMMIT
+def _commit_script() -> Path:
+    return INSTALLED_COMMIT if INSTALLED_COMMIT.exists() else SOURCE_COMMIT
+
+
+def _sync_state_directory() -> None:
+    sibling = _commit_script().with_name("state_lock.py")
+    spec = importlib.util.spec_from_file_location("state_lock", sibling)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {sibling}; restore the CFP script bundle")
+    state_lock = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(state_lock)
+    state_lock.sync_state_directory(STATE)
+
+
+def commit(updates: dict) -> list[dict]:
     done = subprocess.run(
-        [sys.executable, str(script), "--state", str(STATE), "--submission-confirmed"],
+        [
+            sys.executable,
+            str(_commit_script()),
+            "--state",
+            str(STATE),
+            "--submission-confirmed",
+            "--report-committed",
+        ],
         input=json.dumps(updates),
         capture_output=True,
         text=True,
@@ -175,9 +203,16 @@ def commit(updates: dict) -> None:
     )
     if done.returncode != 0:
         raise RuntimeError(f"commit-state failed: {done.stderr.strip()}")
+    return json.loads(done.stdout)["committed"]
 
 
-def run(api: Callable[..., dict] = gmail, today: str | None = None) -> dict:
+def run(
+    api: Callable[..., dict] = gmail,
+    today: str | None = None,
+    *,
+    on_committed: Callable[[str, int], None] | None = None,
+) -> dict:
+    """Record submissions, hand off committed revisions, then archive mail."""
     day = today or datetime.now(UTC).date().isoformat()
     records = {
         slug: record
@@ -186,7 +221,13 @@ def run(api: Callable[..., dict] = gmail, today: str | None = None) -> dict:
     }
     updates, archive, unmatched = plan(confirmations(api), records, day)
     if updates:
-        commit(updates)
+        committed = commit(updates)
+        if on_committed is not None:
+            for pair in committed:
+                on_committed(pair["edition"], pair["revision"])
+    elif archive:
+        # A previous write may have renamed the state file before its sync failed.
+        _sync_state_directory()
     for mail in archive:
         api("POST", f"/messages/{mail['id']}/modify", body={"removeLabelIds": ["INBOX"]})
     return {"marked": sorted(updates), "archived": len(archive), "unmatched": unmatched}

@@ -49,6 +49,8 @@ This script collapses such duplicates in a single pass:
 Idempotent. A second run sees no remaining collisions and is a no-op.
 The read-modify-write runs under the shared advisory lock (state_lock.py)
 so concurrent writers cannot lose updates.
+If a merge group contains a newer schema version, the entire pass aborts
+without writing state.
 
 Usage:
   python3 dedup-by-url.py [--state-path /path/to/cfp-state.json]
@@ -59,7 +61,8 @@ Output (stdout, JSON last line):
     "slugs_dropped":    <int>,   # losers removed
     "notes_merged":     <int>,   # losers whose bot_notes were appended to the winner
     "fields_inherited": <int>,   # missing winner fields filled from losers
-    "skipped_multi_user_actioned": <int>,  # groups with >1 user_actioned entries (manual review)
+    "skipped_multi_user_actioned": <int>,  # groups with multiple protected entries
+    "ambiguous_urls":   {<normalised URL>: [<slug>, ...]},  # skipped groups
     "merges":           [<merge-record>]   # per-group provenance
   }
 
@@ -67,7 +70,7 @@ Each `<merge-record>`:
   {"url": "<normalised>", "winner": "<slug>", "losers": ["<slug>", ...]}
 
 Exit 0 on success (including state-file-not-found, which is a no-op).
-Exit 1 on read/write failure (with diagnostic on stderr).
+Exit 1 on read/write failure or unsupported schema (with diagnostic on stderr).
 """
 
 import argparse
@@ -80,25 +83,18 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
-def _load_state_lock():
-    """Reuse the shared advisory-lock module from the sibling
-    state_lock.py so the cfp-state write discipline has exactly one
-    definition (same reuse pattern as backfill-name.py's
-    `_load_dedup_helpers`)."""
-    sibling = Path(__file__).with_name("state_lock.py")
-    spec = importlib.util.spec_from_file_location("_cfps_state_lock", sibling)
+def _load_sibling(name: str):
+    sibling = Path(__file__).with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, sibling)
     if spec is None or spec.loader is None:
-        raise ImportError(
-            f"cannot load state_lock.py from {sibling}: the check-cfps script "
-            "bundle looks incomplete — restore the sibling module next to "
-            "dedup-by-url.py (or reinstall the plugin) and retry"
-        )
+        raise ImportError(f"cannot load {sibling}; restore the CFP script bundle")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-state_lock = _load_state_lock()
+state_lock = _load_sibling("state_lock")
+cfp_lifecycle = _load_sibling("cfp_lifecycle")
 
 DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 
@@ -216,11 +212,17 @@ def _pick_winner(slugs: list[str], state: dict) -> tuple[str | None, bool]:
          (jbaruch/nanoclaw-conferences#25).
       e) Alphabetically-earliest slug — deterministic tiebreak.
     """
-    user_actioned = [s for s in slugs if state[s].get("user_actioned") is True]
-    if len(user_actioned) > 1:
+    protected = [
+        slug
+        for slug in slugs
+        if state[slug].get("user_actioned") is True
+        or state[slug].get("status") == "sent"
+        or "lifecycle" in state[slug]
+    ]
+    if len(protected) > 1:
         return None, True
-    if len(user_actioned) == 1:
-        return user_actioned[0], False
+    if protected:
+        return protected[0], False
     # Sticky preservation: prefer a `shown_in_brief: true` entry so
     # the sticky `status` + `bot_notes` semantics survive the dedup
     # without a special-case carry-over rule.
@@ -241,10 +243,7 @@ def _pick_winner(slugs: list[str], state: dict) -> tuple[str | None, bool]:
     return sorted(ranked)[0], False
 
 
-def dedup(state: dict) -> dict:
-    """Mutate `state` in place. Return a counter dict matching the
-    documented stdout JSON shape (sans the outer keys the caller
-    composes)."""
+def _slugs_by_url(state: dict) -> dict[str, list[str]]:
     by_url: dict[str, list[str]] = {}
     for slug, entry in state.items():
         if slug.startswith("_"):
@@ -255,27 +254,46 @@ def dedup(state: dict) -> dict:
         if not normalised:
             continue
         by_url.setdefault(normalised, []).append(slug)
+    return by_url
+
+
+def dedup(state: dict) -> dict:
+    """Mutate `state` in place and return the documented summary."""
+    by_url = _slugs_by_url(state)
 
     groups_merged = 0
     slugs_dropped = 0
     notes_merged = 0
     fields_inherited = 0
-    skipped_multi_user_actioned = 0
+    ambiguous_urls: dict[str, list[str]] = {}
     merges: list[dict] = []
+    merge_groups: list[tuple[str, str, list[str]]] = []
 
     for normalised_url, slugs in by_url.items():
         if len(slugs) < 2:
             continue
+        for slug in slugs:
+            version = state[slug].get("schema_version", 0)
+            if type(version) is int and version > cfp_lifecycle.SCHEMA_VERSION:
+                raise ValueError(
+                    f"{slug!r} uses schema version {version} (supported through "
+                    f"{cfp_lifecycle.SCHEMA_VERSION}). "
+                    "Upgrade the check-cfps plugin before retrying."
+                )
         winner, skip = _pick_winner(slugs, state)
         if skip:
-            skipped_multi_user_actioned += 1
+            matching_slugs = sorted(slugs)
+            ambiguous_urls[normalised_url] = matching_slugs
             sys.stderr.write(
-                f"dedup-by-url: skipping {normalised_url}: multiple user_actioned "
-                f"entries {sorted(slugs)}; manual review needed\n"
+                f"dedup-by-url: skipping {normalised_url}: multiple protected "
+                f"entries {matching_slugs}; manual review needed\n"
             )
             continue
         assert winner is not None  # _pick_winner only returns None with skip=True
         losers = sorted(s for s in slugs if s != winner)
+        merge_groups.append((normalised_url, winner, losers))
+
+    for normalised_url, winner, losers in merge_groups:
         winner_entry = state[winner]
         winner_actioned = winner_entry.get("user_actioned") is True
         winner_sticky = winner_entry.get("shown_in_brief") is True
@@ -317,7 +335,8 @@ def dedup(state: dict) -> dict:
         "slugs_dropped": slugs_dropped,
         "notes_merged": notes_merged,
         "fields_inherited": fields_inherited,
-        "skipped_multi_user_actioned": skipped_multi_user_actioned,
+        "skipped_multi_user_actioned": len(ambiguous_urls),
+        "ambiguous_urls": ambiguous_urls,
         "merges": merges,
     }
 
@@ -349,9 +368,9 @@ def _atomic_write(target: Path, state: dict) -> None:
         raise
 
 
-def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
+def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | list[str] | None]:
     """Map each candidate URL to the existing state slug whose
-    `cfp_url` normalises to the same `<host><path>`, or `None` when no
+    `cfp_url` normalises to the same `<host><path>`, a sorted list for ambiguity, or `None` when no
     state entry collides. Used by Step 8 of `check-cfps` after the
     in-place dedup pass: in-memory candidates from Steps 2–4 may have
     been derived to slugs that differ from existing-state keys, so
@@ -364,24 +383,8 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
     Underscore-prefixed config keys and non-dict entries are skipped
     (matches the dedup-mode contract).
     """
-    by_url: dict[str, str] = {}
-    for slug, entry in state.items():
-        if slug.startswith("_"):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        normalised = normalise_url(entry.get("cfp_url"))
-        if not normalised:
-            continue
-        # First slug wins under repeated normalised collisions — but
-        # `lookup` is meant to be called AFTER the dedup pass that
-        # eliminates intra-state collisions, so this shouldn't fire
-        # in practice. Defensive: deterministic alphabetical
-        # tiebreak so re-runs don't drift.
-        existing = by_url.get(normalised)
-        if existing is None or slug < existing:
-            by_url[normalised] = slug
-    result: dict[str, str | None] = {}
+    by_url = _slugs_by_url(state)
+    result: dict[str, str | list[str] | None] = {}
     for url in candidate_urls:
         if not isinstance(url, str):
             result[str(url)] = None
@@ -390,8 +393,38 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | None]:
         if normalised is None:
             result[url] = None
             continue
-        result[url] = by_url.get(normalised)
+        matches = by_url.get(normalised, [])
+        result[url] = sorted(matches) if len(matches) > 1 else next(iter(matches), None)
     return result
+
+
+def _lookup_working_set(state: dict) -> int:
+    """Emit eligible entries, their lookup results, and one report per retained URL."""
+    try:
+        entries = json.load(sys.stdin)
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"dedup-by-url: cannot read working set: {exc}\n")
+        return 1
+    if not isinstance(entries, dict) or any(not isinstance(row, dict) for row in entries.values()):
+        sys.stderr.write("dedup-by-url: working set must map slugs to records\n")
+        return 1
+
+    ambiguous_urls = {
+        url: sorted(slugs) for url, slugs in _slugs_by_url(state).items() if len(slugs) > 1
+    }
+    ambiguous_slugs = {slug for slugs in ambiguous_urls.values() for slug in slugs}
+    eligible = {
+        slug: row
+        for slug, row in entries.items()
+        if slug not in ambiguous_slugs and normalise_url(row.get("cfp_url")) not in ambiguous_urls
+    }
+    urls = [row["cfp_url"] for row in eligible.values() if isinstance(row.get("cfp_url"), str)]
+    print(
+        json.dumps(
+            {"entries": eligible, "lookup": lookup(state, urls), "ambiguous_urls": ambiguous_urls}
+        )
+    )
+    return 0
 
 
 def _load_state(state_path: Path) -> tuple[dict | None, int]:
@@ -425,16 +458,22 @@ def main(argv: list[str]) -> int:
         default=DEFAULT_STATE_PATH,
         help=f"Path to cfp-state.json (default: {DEFAULT_STATE_PATH})",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--lookup",
         action="store_true",
         help=(
             "Read newline-separated candidate URLs from stdin (blank lines "
-            "skipped) and emit `{<input_url>: <existing_slug_or_null>}` JSON "
+            "skipped) and emit `{<input_url>: <slug_list_or_null>}` JSON "
             "to stdout instead of running the dedup pass. Used by Step 8 of "
             "check-cfps to delegate the deterministic candidate-key rewrite "
             "to the script per coding-policy: script-delegation."
         ),
+    )
+    mode.add_argument(
+        "--lookup-working-set",
+        action="store_true",
+        help="Read a JSON working set and filter updates by ambiguous URL or edition slug.",
     )
     args = parser.parse_args(argv)
 
@@ -442,6 +481,8 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(
             f"dedup-by-url: state file not found at {args.state_path} — nothing to dedup\n"
         )
+        if args.lookup_working_set:
+            return _lookup_working_set({})
         if args.lookup:
             # Lookup-mode on a missing state file is also a no-op: no
             # state means no possible collisions; every candidate maps
@@ -457,19 +498,22 @@ def main(argv: list[str]) -> int:
                         "notes_merged": 0,
                         "fields_inherited": 0,
                         "skipped_multi_user_actioned": 0,
+                        "ambiguous_urls": {},
                         "merges": [],
                     }
                 )
             )
         return 0
 
-    if args.lookup:
+    if args.lookup or args.lookup_working_set:
         # Read-only mode: no lock. os.replace already guarantees a
         # complete snapshot, and taking the exclusive lock here would
         # let an unrelated writer block (or time out) a pure lookup.
         state, err = _load_state(args.state_path)
         if state is None:
             return err
+        if args.lookup_working_set:
+            return _lookup_working_set(state)
         candidate_urls = [line for line in (raw.strip() for raw in sys.stdin) if line]
         print(json.dumps(lookup(state, candidate_urls)))
         return 0
@@ -480,7 +524,11 @@ def main(argv: list[str]) -> int:
             if state is None:
                 return err
 
-            result = dedup(state)
+            try:
+                result = dedup(state)
+            except ValueError as exc:
+                sys.stderr.write(f"dedup-by-url: {exc}\n")
+                return 1
 
             if result["slugs_dropped"] > 0:
                 try:

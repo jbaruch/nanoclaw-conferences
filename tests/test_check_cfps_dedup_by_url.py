@@ -139,6 +139,35 @@ def test_source_matches_url_host_empty_inputs(dedup_by_url):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("future_fields", [{}, {"lifecycle": {}}], ids=["plain", "protected"])
+def test_newer_schema_collision_aborts_entire_dedup(dedup_by_url, tmp_path, capsys, future_fields):
+    state_path = tmp_path / "cfp-state.json"
+    url = "https://sessionize.com/conf-2026"
+    original = json.dumps(
+        {
+            "other-a": {"cfp_url": "https://sessionize.com/other"},
+            "other-b": {"cfp_url": "https://sessionize.com/other"},
+            "sent-2026": {"cfp_url": url, "status": "sent", "schema_version": 2},
+            "future-2026": {
+                "cfp_url": url,
+                "schema_version": 3,
+                "future_evidence": {"source": "confirmation"},
+                **future_fields,
+            },
+        }
+    ).encode("utf-8")
+    state_path.write_bytes(original)
+
+    rc = dedup_by_url.main(["--state-path", str(state_path)])
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert captured.out == ""
+    assert "'future-2026' uses schema version 3" in captured.err
+    assert "Upgrade the check-cfps plugin" in captured.err
+    assert state_path.read_bytes() == original
+
+
 def test_missing_state_file_is_no_op_exit_0(dedup_by_url, tmp_path, capsys):
     """No state file at the configured path is a documented no-op:
     exit 0 with zero counters and stderr diagnostic."""
@@ -154,6 +183,7 @@ def test_missing_state_file_is_no_op_exit_0(dedup_by_url, tmp_path, capsys):
         "notes_merged": 0,
         "fields_inherited": 0,
         "skipped_multi_user_actioned": 0,
+        "ambiguous_urls": {},
         "merges": [],
     }
     assert "state file not found" in captured.err
@@ -481,7 +511,7 @@ def test_multiple_user_actioned_on_same_url_skipped(dedup_by_url, tmp_path, caps
     assert payload["groups_merged"] == 0
     assert payload["slugs_dropped"] == 0
     assert payload["skipped_multi_user_actioned"] == 1
-    assert "multiple user_actioned" in captured.err
+    assert "multiple protected" in captured.err
 
     state = _read_state(state_path)
     # Both entries still present.

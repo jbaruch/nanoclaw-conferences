@@ -65,6 +65,15 @@ def lock_path_for(state_path: Path) -> Path:
     return state_path.with_name(state_path.name + LOCK_SUFFIX)
 
 
+def sync_state_directory(state_path: Path) -> None:
+    """Make state file renames durable by syncing their parent directory."""
+    fd = os.open(state_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _effective_timeout(timeout):
     if timeout is not None:
         try:

@@ -36,6 +36,17 @@ python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/mark-submitted
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
 
+Python callers can import the script and call `run(on_committed=callback)`.
+The optional callback takes `(edition: str, revision: int)` and runs
+synchronously once per edition whose lifecycle revision advanced. The reader
+delivers all pairs after the state commit succeeds and before the first Gmail
+archive request. A failed commit produces no callbacks and leaves mail in the
+inbox. An archive failure propagates after delivery and leaves the state
+commit in place. If a callback raises, the exception propagates immediately.
+The entire batch is already committed, any remaining callbacks are skipped,
+and archive has yet to start. On retry, the planner recognizes those
+submissions and can archive their mail without replaying any of those pairs.
+
 `Skill(skill: "tessl__check-cfps", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
@@ -45,6 +56,8 @@ Consume the formatted CFP list internally — do not forward it to Baruch. The s
 Also read `research_warnings` from that report, defaulting to an empty array when absent. If non-empty, send one short notice via `mcp__nanoclaw__send_message` naming the affected CFPs and the missing topic evidence. State that new uncertain candidates were not saved and existing decisions were preserved. This notice also selects `surfaced` in Step 3.
 
 Read `policy_warnings` the same way. If non-empty, send one short notice naming each operator policy file that could not be used and its diagnostic, and say the run went on without that filter. This notice also selects `surfaced` in Step 3.
+
+Read `ambiguous_urls` from the report, defaulting to an empty object. If present and non-empty, send one short manual-review notice listing each normalized CFP URL and its matching editions once. These editions were excluded from schema stamping. This notice selects `surfaced` in Step 3. Continue to the verification and cursor checks.
 
 `verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed normally. `"skipped"` means the freshness heartbeat did NOT advance (the verify driver was skipped or Sessionize was fully unreachable), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not run this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
 
