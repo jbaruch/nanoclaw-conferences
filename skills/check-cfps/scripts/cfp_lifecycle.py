@@ -62,7 +62,7 @@ def _project_submission(record, lifecycle):
 
 
 def merge_legacy_submission(record, titles):
-    """Record a legacy sent update using only the supplied titles."""
+    """Record a legacy sent update and return whether the revision advanced."""
     migrate(record)
     lifecycle = record.setdefault("lifecycle", {"revision": 0, "talks": {}})
     talks = lifecycle["talks"]
@@ -80,6 +80,7 @@ def merge_legacy_submission(record, titles):
     if changed:
         _project_submission(record, lifecycle)
         _finish(lifecycle)
+    return changed
 
 
 def _apply_evidence(target, field, evidence):

@@ -219,7 +219,13 @@ def test_a_sent_event_with_that_title_is_not_rewritten_but_its_mail_leaves_the_i
     owner.STATE.write_text(json.dumps(state))
     before = saved(owner, "already")
     api = Gmail([mail("e1", "already@events.sessionize.com", "Talk A")])
-    assert owner.run(api, TODAY) == {"marked": [], "archived": 1, "unmatched": []}
+    committed = []
+    assert owner.run(api, TODAY, on_committed=lambda *pair: committed.append(pair)) == {
+        "marked": [],
+        "archived": 1,
+        "unmatched": [],
+    }
+    assert committed == []
     assert saved(owner, "already") == before
 
 
@@ -270,16 +276,44 @@ def test_a_confirmation_with_no_matching_cfp_stays_in_the_inbox_and_is_reported(
     assert api.archived == []
 
 
-def test_a_failed_state_write_archives_nothing(owner, monkeypatch):
+def test_a_failed_state_write_archives_nothing(owner):
     api = Gmail([mail("h1", "devsum-2027@events.sessionize.com", "A Talk")])
+    state = json.loads(owner.STATE.read_text())
+    state["devsum-2027"]["schema_version"] = 999
+    owner.STATE.write_text(json.dumps(state))
+    committed = []
 
-    def refuse(_updates):
-        raise RuntimeError("commit-state failed")
-
-    monkeypatch.setattr(owner, "commit", refuse)
-    with pytest.raises(RuntimeError):
-        owner.run(api, TODAY)
+    with pytest.raises(RuntimeError, match="commit-state failed"):
+        owner.run(api, TODAY, on_committed=lambda *pair: committed.append(pair))
+    assert committed == []
     assert api.archived == []
+
+
+def test_committed_revisions_are_delivered_before_a_failed_archive(owner):
+    gmail = Gmail(
+        [
+            mail("a1", "devsum-2027@events.sessionize.com", "A Talk"),
+            mail("a2", "devsum-2027@events.sessionize.com", "Another Talk"),
+            mail("a3", "new-conf@events.sessionize.com", "A Talk"),
+        ]
+    )
+    committed = {}
+
+    def receive(edition, revision):
+        assert edition not in committed
+        assert revision == saved(owner, edition)["lifecycle"]["revision"]
+        committed[edition] = revision
+
+    def fail_archive(method, path, **kwargs):
+        if method == "POST":
+            assert committed == {"devsum-2027": 1, "new-conf": 1}
+            raise OSError("archive failed")
+        return gmail(method, path, **kwargs)
+
+    with pytest.raises(OSError, match="archive failed"):
+        owner.run(fail_archive, TODAY, on_committed=receive)
+    assert saved(owner, "devsum-2027")["submitted_talks"] == ["A Talk", "Another Talk"]
+    assert owner.run(gmail, TODAY, on_committed=receive)["archived"] == 3
 
 
 def test_an_approved_or_auto_dismissed_cfp_flips_to_sent(owner):

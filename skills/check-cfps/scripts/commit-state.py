@@ -36,6 +36,9 @@ skipped and reported in skipped_changed; operator actions still win. The
 legacy output shape stays unchanged when this option is absent.
 --submission-confirmed lets a confirmation mail overwrite an operator decision:
 the mail proves the submission happened after that decision.
+With --submission-confirmed, --report-committed adds a "committed" array to
+stdout. Each {"edition": slug, "revision": N} identifies a lifecycle revision
+advanced by this successful commit. A run with no advances returns [].
 --snapshot instead reads a slug -> original record (or null for absence)
 JSON object from stdin and emits its fingerprint mapping without opening the
 state file. It is mutually exclusive with --expected-digests. Complete guarded
@@ -134,6 +137,7 @@ def _preserve_lifecycle(on_disk, proposed, confirmed):
         for key in ("status", "user_actioned", "submitted_talks"):
             if key in current:
                 record[key] = current[key]
+    advanced = False
     if proposed.get("status") == "sent":
         if confirmed and current:
             record = {
@@ -146,8 +150,10 @@ def _preserve_lifecycle(on_disk, proposed, confirmed):
             record["submitted_talks"] = current["submitted_talks"]
         if current.get("status") != "sent":
             record["status"] = current.get("status", "open")
-        cfp_lifecycle.merge_legacy_submission(record, cfp_lifecycle.submission_titles(proposed))
-    return record
+        advanced = cfp_lifecycle.merge_legacy_submission(
+            record, cfp_lifecycle.submission_titles(proposed)
+        )
+    return record, advanced
 
 
 def _commit_transition(args):
@@ -189,6 +195,11 @@ def main(argv=None) -> int:
         action="store_true",
         help="A confirmation mail proves the submission, so it outranks an earlier decision",
     )
+    parser.add_argument(
+        "--report-committed",
+        action="store_true",
+        help="Include committed lifecycle revisions in submission-confirmed output",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--expected-digests", type=Path, help="JSON source fingerprints for every proposed slug"
@@ -205,6 +216,8 @@ def main(argv=None) -> int:
     parser.add_argument("--date")
     parser.add_argument("--reason", choices=cfp_lifecycle.DROP_REASONS)
     args = parser.parse_args(argv)
+    if args.report_committed and (not args.submission_confirmed or args.snapshot):
+        parser.error("--report-committed requires a --submission-confirmed write")
     if args.transition:
         if args.submission_confirmed:
             parser.error("--submission-confirmed is for working-set commits")
@@ -303,6 +316,7 @@ def main(argv=None) -> int:
             written = 0
             skipped_user_actioned = 0
             skipped_changed: list[str] = []
+            committed: list[dict[str, str | int]] = []
             for slug, record in working_set.items():
                 on_disk = state.get(slug)
                 for candidate in (on_disk, record):
@@ -334,7 +348,9 @@ def main(argv=None) -> int:
                     if actual != expected[slug]:
                         skipped_changed.append(slug)
                         continue
-                record = _preserve_lifecycle(on_disk, record, args.submission_confirmed)
+                record, advanced = _preserve_lifecycle(on_disk, record, args.submission_confirmed)
+                if args.report_committed and advanced:
+                    committed.append({"edition": slug, "revision": record["lifecycle"]["revision"]})
                 state[slug] = record
                 written += 1
 
@@ -353,7 +369,7 @@ def main(argv=None) -> int:
             total = sum(
                 1 for k, v in state.items() if not k.startswith("_") and isinstance(v, dict)
             )
-            payload: dict[str, int | list[str]] = {
+            payload: dict[str, int | list[str] | list[dict[str, str | int]]] = {
                 "written": written,
                 "skipped_user_actioned": skipped_user_actioned,
                 "total_records": total,
@@ -364,6 +380,8 @@ def main(argv=None) -> int:
 
     if expected is not None:
         payload["skipped_changed"] = skipped_changed
+    if args.report_committed:
+        payload["committed"] = committed
 
     # Print after releasing the lock — a blocked stdout consumer must not
     # extend the exclusive hold beyond the read-modify-write.

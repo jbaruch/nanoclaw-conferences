@@ -36,6 +36,15 @@ python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/mark-submitted
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
 
+Python callers can import the script and call `run(on_committed=callback)`.
+The optional callback takes `(edition: str, revision: int)` and runs
+synchronously once per edition whose lifecycle revision advanced. The reader
+delivers all pairs after the state commit succeeds and before the first Gmail
+archive request. A failed commit produces no callbacks and leaves mail in the
+inbox. An archive failure propagates after delivery and leaves the state
+commit in place. A callback exception propagates before archive, after the
+state has already been committed.
+
 `Skill(skill: "tessl__check-cfps", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.

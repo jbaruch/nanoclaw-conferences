@@ -525,3 +525,23 @@ def test_a_confirmed_submission_overrides_an_earlier_owner_decision(tmp_path):
         check=True,
     )
     assert json.loads(state_path.read_text())["conf"]["status"] == "sent"
+
+
+def test_submission_report_only_includes_advanced_revisions(
+    commit_state, tmp_path, monkeypatch, capsys
+):
+    state_path = tmp_path / "cfp-state.json"
+    args = ["--state", str(state_path), "--submission-confirmed", "--report-committed"]
+    _stdin(monkeypatch, {"conf": {"status": "sent", "submitted_talks": ["A"]}})
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == [{"edition": "conf", "revision": 1}]
+
+    proposal = {"conf": {"status": "sent", "submitted_talks": ["A", "B"]}}
+    _stdin(monkeypatch, proposal)
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == [{"edition": "conf", "revision": 2}]
+    assert _read(state_path)["conf"]["lifecycle"]["revision"] == 2
+
+    _stdin(monkeypatch, proposal)
+    assert commit_state.main(args) == 0
+    assert _out(capsys)["committed"] == []

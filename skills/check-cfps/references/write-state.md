@@ -110,3 +110,14 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version
 ```
 
 Abort on stamper failure. The guarded procedure grants no relevance verdict, freshness claim or operator authority. It does not advance the cadence cursor or freshness heartbeat.
+
+### Submission confirmation handoff
+
+For a `commit-state.py --submission-confirmed --report-committed` write, the
+stdout JSON includes a `committed` array such as
+`[{"edition": "example-2027", "revision": 2}]`. The writer captures each
+edition's final lifecycle revision under the state lock and reports it after
+the write succeeds. Each edition whose revision advanced appears once. Skipped
+records and replays that leave the lifecycle revision unchanged produce no
+entry. An empty array means no lifecycle revisions advanced. Omit
+`--report-committed` to keep the standard commit summary.
