@@ -268,6 +268,14 @@ def dedup(state: dict) -> dict:
     for normalised_url, slugs in by_url.items():
         if len(slugs) < 2:
             continue
+        for slug in slugs:
+            version = state[slug].get("schema_version", 0)
+            if type(version) is int and version > cfp_lifecycle.SCHEMA_VERSION:
+                raise ValueError(
+                    f"{slug!r} uses schema version {version} (supported through "
+                    f"{cfp_lifecycle.SCHEMA_VERSION}). "
+                    "Upgrade the check-cfps plugin before retrying."
+                )
         winner, skip = _pick_winner(slugs, state)
         if skip:
             skipped_multi_user_actioned += 1
@@ -277,14 +285,6 @@ def dedup(state: dict) -> dict:
             )
             continue
         assert winner is not None  # _pick_winner only returns None with skip=True
-        for slug in slugs:
-            version = state[slug].get("schema_version", 0)
-            if type(version) is int and version > cfp_lifecycle.SCHEMA_VERSION:
-                raise ValueError(
-                    f"{slug!r} uses schema version {version} (supported through "
-                    f"{cfp_lifecycle.SCHEMA_VERSION}). "
-                    "Upgrade the check-cfps plugin before retrying."
-                )
         losers = sorted(s for s in slugs if s != winner)
         merge_groups.append((normalised_url, winner, losers))
 

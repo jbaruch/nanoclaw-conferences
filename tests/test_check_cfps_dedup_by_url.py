@@ -139,7 +139,8 @@ def test_source_matches_url_host_empty_inputs(dedup_by_url):
 # ---------------------------------------------------------------------------
 
 
-def test_newer_schema_collision_aborts_entire_dedup(dedup_by_url, tmp_path, capsys):
+@pytest.mark.parametrize("future_fields", [{}, {"lifecycle": {}}], ids=["plain", "protected"])
+def test_newer_schema_collision_aborts_entire_dedup(dedup_by_url, tmp_path, capsys, future_fields):
     state_path = tmp_path / "cfp-state.json"
     url = "https://sessionize.com/conf-2026"
     original = json.dumps(
@@ -151,6 +152,7 @@ def test_newer_schema_collision_aborts_entire_dedup(dedup_by_url, tmp_path, caps
                 "cfp_url": url,
                 "schema_version": 3,
                 "future_evidence": {"source": "confirmation"},
+                **future_fields,
             },
         }
     ).encode("utf-8")
