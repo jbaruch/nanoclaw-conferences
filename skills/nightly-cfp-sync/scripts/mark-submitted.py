@@ -14,7 +14,10 @@ Exit 1: Gmail or state failure, with the cause on stderr; nothing further runs.
 
 Python callers can pass run(on_committed=callback). The callback receives
 (edition, revision) for each lifecycle revision advanced by the successful
-state commit, before any mail is archived.
+state commit, before any mail is archived. If a callback raises, the exception
+propagates and skips the remaining callbacks and all archive requests. The
+whole batch stays committed, so a retry can archive the confirmations without
+replaying their revision pairs.
 """
 
 from __future__ import annotations

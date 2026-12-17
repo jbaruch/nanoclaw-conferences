@@ -42,8 +42,10 @@ synchronously once per edition whose lifecycle revision advanced. The reader
 delivers all pairs after the state commit succeeds and before the first Gmail
 archive request. A failed commit produces no callbacks and leaves mail in the
 inbox. An archive failure propagates after delivery and leaves the state
-commit in place. A callback exception propagates before archive, after the
-state has already been committed.
+commit in place. If a callback raises, the exception propagates immediately.
+The entire batch is already committed, any remaining callbacks are skipped,
+and archive has yet to start. On retry, the planner recognizes those
+submissions and can archive their mail without replaying any of those pairs.
 
 `Skill(skill: "tessl__check-cfps", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 

@@ -21,6 +21,8 @@ cfp-state.json directly):
 
 import io
 import json
+import os
+import stat
 import subprocess
 import sys
 import threading
@@ -545,3 +547,31 @@ def test_submission_report_only_includes_advanced_revisions(
     _stdin(monkeypatch, proposal)
     assert commit_state.main(args) == 0
     assert _out(capsys)["committed"] == []
+
+
+def test_directory_sync_failure_prevents_reporting_committed_revisions(
+    commit_state, tmp_path, monkeypatch, capsys
+):
+    state_path = tmp_path / "cfp-state.json"
+    real_fsync = os.fsync
+
+    def fail_directory_sync(fd):
+        descriptor = os.fstat(fd)
+        if stat.S_ISDIR(descriptor.st_mode):
+            assert os.path.samestat(descriptor, tmp_path.stat())
+            assert _read(state_path)["conf"]["lifecycle"]["revision"] == 1
+            raise OSError("directory sync failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(commit_state.os, "fsync", fail_directory_sync)
+    _stdin(monkeypatch, {"conf": {"status": "sent", "submitted_talks": ["A"]}})
+
+    assert (
+        commit_state.main(
+            ["--state", str(state_path), "--submission-confirmed", "--report-committed"]
+        )
+        == 1
+    )
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "directory sync failed" in output.err

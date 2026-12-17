@@ -316,6 +316,38 @@ def test_committed_revisions_are_delivered_before_a_failed_archive(owner):
     assert owner.run(gmail, TODAY, on_committed=receive)["archived"] == 3
 
 
+def test_first_callback_failure_keeps_both_commits_and_retry_only_archives(owner):
+    api = Gmail(
+        [
+            mail("a1", "devsum-2027@events.sessionize.com", "First Talk"),
+            mail("a2", "new-conf@events.sessionize.com", "Second Talk"),
+        ]
+    )
+    delivered = []
+
+    def fail_first(edition, revision):
+        delivered.append((edition, revision))
+        raise RuntimeError("callback failed")
+
+    with pytest.raises(RuntimeError, match="callback failed"):
+        owner.run(api, TODAY, on_committed=fail_first)
+
+    assert delivered == [("devsum-2027", 1)]
+    assert api.archived == []
+    for edition, title in [("devsum-2027", "First Talk"), ("new-conf", "Second Talk")]:
+        record = saved(owner, edition)
+        assert record["status"] == "sent"
+        assert record["submitted_talks"] == [title]
+        assert record["lifecycle"]["revision"] == 1
+
+    assert owner.run(api, TODAY, on_committed=fail_first) == {
+        "marked": [],
+        "archived": 2,
+        "unmatched": [],
+    }
+    assert api.archived == ["a1", "a2"]
+
+
 def test_an_approved_or_auto_dismissed_cfp_flips_to_sent(owner):
     # Live shape from 2026-11-02: a blocked-prefix auto-dismissal the owner submitted to anyway.
     state = json.loads(owner.STATE.read_text())

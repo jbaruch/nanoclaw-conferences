@@ -81,8 +81,9 @@ DEFAULT_STATE_PATH = Path("/workspace/group/cfp-state.json")
 
 
 def _atomic_write_json(path, payload):
-    """Write `payload` as JSON to `path` via temp file + fsync + os.replace,
-    preserving the existing file's mode (0644 fallback). Raises on failure;
+    """Sync a temporary JSON file, replace `path`, then sync its parent directory.
+
+    Preserve the existing file's mode (0644 fallback). Raises on failure;
     cleanup uses try/finally (no broad except) per
     `coding-policy: error-handling`."""
     try:
@@ -106,6 +107,11 @@ def _atomic_write_json(path, payload):
         os.chmod(tmp.name, mode)
         os.replace(tmp.name, path)
         replaced = True
+        parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
     finally:
         if not replaced:
             if not tmp.closed:
