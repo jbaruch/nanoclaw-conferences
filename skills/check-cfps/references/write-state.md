@@ -10,16 +10,18 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py
 
 On a non-zero exit, stop Step 8 before lookup or commit and surface the diagnostic. If a merge group contains a record with a newer schema version, dedup leaves the entire state file untouched. Upgrade the check-cfps plugin before retrying.
 
-Winner selection, source-priority ranking, and merge-field inheritance are the script's contract — see the `scripts/dedup-by-url.py` docstring; do not re-derive them in prose. What the skill relies on: `user_actioned` entries always win and are never mutated, and priority-bearing source attribution plus the `name` survive the merge (jbaruch/nanoclaw-conferences#23/#25). Groups the script refuses to resolve are reported in `skipped_multi_user_actioned` (stderr detail) — surface them for manual review.
+Winner selection, source-priority ranking, and merge-field inheritance are the script's contract — see the `scripts/dedup-by-url.py` docstring; do not re-derive them in prose. What the skill relies on: `user_actioned` entries always win and are never mutated, and priority-bearing source attribution plus the `name` survive the merge (jbaruch/nanoclaw-conferences#23/#25). Groups with multiple protected editions are counted in `skipped_multi_user_actioned` and left for manual review. Use the structured lookup report below to surface these groups once per run.
 
-Then for EVERY in-memory entry you are about to write — new candidates from Steps 2–4 AND stored rows carried through Steps 5–7 — invoke `--lookup` mode:
+Pass the full in-memory working set as JSON (slug to record), including new candidates from Steps 2–4 and stored rows carried through Steps 5–7:
 
 ```bash
-printf '%s\n' "<entry-1.cfp_url>" "<entry-2.cfp_url>" ... \
-  | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup
+printf '%s' '<working-set json>' \
+  | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup-working-set
 ```
 
-The JSON result maps each URL to a slug, null, or a list of matching slugs. If any value is a list, stop Step 8 before rewriting any keys or committing. Report the ambiguous URL and matching editions for manual review. For every string value, rewrite that entry's key in the in-memory set to the returned slug. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Idempotent.
+On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the rest of the write. The helper excludes every update whose URL has multiple matches, including alternate spellings of the same URL. Include `ambiguous_urls` (normalized URL to matching edition slugs) once in Step 8's internal run report for manual review. The dedup passes also log these groups to stderr, so omit those stderr warnings from the run output.
+
+For each remaining entry, `lookup` maps its URL to the existing slug or null. Rewrite the entry's key when a slug is returned and keep its key otherwise. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Continue through the commit and stampers even if every proposed update was skipped.
 
 Then apply priority rules (earlier wins):
 
@@ -47,7 +49,7 @@ Then apply priority rules (earlier wins):
 
    Concurrent writers' updates to other slugs survive, and `user_actioned: true` is re-checked on disk at commit time so a mid-run user action is never overwritten — surface a non-zero `skipped_user_actioned` in the run report. Payload validation, the `_`-key refusal, and the output shape are the script's contract (`scripts/commit-state.py` docstring). Abort on non-zero exit.
 
-10. **Post-write dedup guard.** After the state write, re-run `dedup-by-url.py` (same invocation as the pre-write pass). This is the deterministic backstop against duplicate resurrection: if any write re-created a slug the pre-write dedup had merged away, this pass collapses it again before the stampers run, so on-disk state never ends a run with two slugs for one CFP (jbaruch/nanoclaw-conferences#24). A clean run reports `slugs_dropped: 0`; a non-zero count means the lookup rewrite above was missed — surface it in the run report.
+10. **Post-write dedup guard.** After the state write, re-run `dedup-by-url.py` (same invocation as the pre-write pass). This is the deterministic backstop against duplicate resurrection: if any write re-created a slug the pre-write dedup had merged away, this pass collapses it again before the stampers run (jbaruch/nanoclaw-conferences#24). Groups with multiple protected editions remain for manual review. A clean run reports `slugs_dropped: 0`; a non-zero count means the lookup rewrite above was missed — surface it in the run report.
 
    On a non-zero dedup exit, surface the diagnostic and stop before stamping.
 

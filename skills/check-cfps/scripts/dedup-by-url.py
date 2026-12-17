@@ -242,10 +242,7 @@ def _pick_winner(slugs: list[str], state: dict) -> tuple[str | None, bool]:
     return sorted(ranked)[0], False
 
 
-def dedup(state: dict) -> dict:
-    """Mutate `state` in place. Return a counter dict matching the
-    documented stdout JSON shape (sans the outer keys the caller
-    composes)."""
+def _slugs_by_url(state: dict) -> dict[str, list[str]]:
     by_url: dict[str, list[str]] = {}
     for slug, entry in state.items():
         if slug.startswith("_"):
@@ -256,6 +253,12 @@ def dedup(state: dict) -> dict:
         if not normalised:
             continue
         by_url.setdefault(normalised, []).append(slug)
+    return by_url
+
+
+def dedup(state: dict) -> dict:
+    """Mutate `state` in place and return the documented summary."""
+    by_url = _slugs_by_url(state)
 
     groups_merged = 0
     slugs_dropped = 0
@@ -377,16 +380,7 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | list[str] 
     Underscore-prefixed config keys and non-dict entries are skipped
     (matches the dedup-mode contract).
     """
-    by_url: dict[str, list[str]] = {}
-    for slug, entry in state.items():
-        if slug.startswith("_"):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        normalised = normalise_url(entry.get("cfp_url"))
-        if not normalised:
-            continue
-        by_url.setdefault(normalised, []).append(slug)
+    by_url = _slugs_by_url(state)
     result: dict[str, str | list[str] | None] = {}
     for url in candidate_urls:
         if not isinstance(url, str):
@@ -399,6 +393,34 @@ def lookup(state: dict, candidate_urls: list[str]) -> dict[str, str | list[str] 
         matches = by_url.get(normalised, [])
         result[url] = sorted(matches) if len(matches) > 1 else next(iter(matches), None)
     return result
+
+
+def _lookup_working_set(state: dict) -> int:
+    """Emit eligible entries, their lookup results, and one report per retained URL."""
+    try:
+        entries = json.load(sys.stdin)
+    except (ValueError, OSError) as exc:
+        sys.stderr.write(f"dedup-by-url: cannot read working set: {exc}\n")
+        return 1
+    if not isinstance(entries, dict) or any(not isinstance(row, dict) for row in entries.values()):
+        sys.stderr.write("dedup-by-url: working set must map slugs to records\n")
+        return 1
+
+    ambiguous_urls = {
+        url: sorted(slugs) for url, slugs in _slugs_by_url(state).items() if len(slugs) > 1
+    }
+    eligible = {
+        slug: row
+        for slug, row in entries.items()
+        if normalise_url(row.get("cfp_url")) not in ambiguous_urls
+    }
+    urls = [row["cfp_url"] for row in eligible.values() if isinstance(row.get("cfp_url"), str)]
+    print(
+        json.dumps(
+            {"entries": eligible, "lookup": lookup(state, urls), "ambiguous_urls": ambiguous_urls}
+        )
+    )
+    return 0
 
 
 def _load_state(state_path: Path) -> tuple[dict | None, int]:
@@ -432,7 +454,8 @@ def main(argv: list[str]) -> int:
         default=DEFAULT_STATE_PATH,
         help=f"Path to cfp-state.json (default: {DEFAULT_STATE_PATH})",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--lookup",
         action="store_true",
         help=(
@@ -443,12 +466,19 @@ def main(argv: list[str]) -> int:
             "to the script per coding-policy: script-delegation."
         ),
     )
+    mode.add_argument(
+        "--lookup-working-set",
+        action="store_true",
+        help="Read a JSON working set and filter ambiguous URL updates before Step 8 writes.",
+    )
     args = parser.parse_args(argv)
 
     if not args.state_path.exists():
         sys.stderr.write(
             f"dedup-by-url: state file not found at {args.state_path} — nothing to dedup\n"
         )
+        if args.lookup_working_set:
+            return _lookup_working_set({})
         if args.lookup:
             # Lookup-mode on a missing state file is also a no-op: no
             # state means no possible collisions; every candidate maps
@@ -470,13 +500,15 @@ def main(argv: list[str]) -> int:
             )
         return 0
 
-    if args.lookup:
+    if args.lookup or args.lookup_working_set:
         # Read-only mode: no lock. os.replace already guarantees a
         # complete snapshot, and taking the exclusive lock here would
         # let an unrelated writer block (or time out) a pure lookup.
         state, err = _load_state(args.state_path)
         if state is None:
             return err
+        if args.lookup_working_set:
+            return _lookup_working_set(state)
         candidate_urls = [line for line in (raw.strip() for raw in sys.stdin) if line]
         print(json.dumps(lookup(state, candidate_urls)))
         return 0

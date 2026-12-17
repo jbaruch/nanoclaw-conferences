@@ -191,8 +191,42 @@ def test_lookup_reports_retained_editions(dedup_by_url, state, monkeypatch, caps
     monkeypatch.setattr("sys.stdin", io.StringIO(url))
     assert dedup_by_url.main([*args, "--lookup"]) == 0
     assert json.loads(capsys.readouterr().out) == {url: sorted(editions)}
-    procedure = Path(__file__).resolve().parents[1] / "skills/check-cfps/references/write-state.md"
-    assert "stop Step 8 before rewriting any keys or committing" in procedure.read_text()
+
+
+def test_ambiguous_url_does_not_block_step_8_commit(
+    dedup_by_url, commit_state, state, monkeypatch, capsys
+):
+    shared_url = "https://lantern-ridge.example/cfp"
+    normal_url = "https://mountain-pass.example/cfp"
+    retained = {
+        "ridge-2026": {"cfp_url": shared_url, "status": "sent", "bot_notes": "First edition"},
+        "ridge-2027": {"cfp_url": shared_url, "status": "sent", "bot_notes": "Second edition"},
+    }
+    normal = {"cfp_url": normal_url, "status": "open", "bot_notes": "Old notes"}
+    state.write_text(json.dumps({**retained, "mountain-pass": normal}))
+    args = ["--state-path", str(state)]
+    assert dedup_by_url.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["skipped_multi_user_actioned"] == 1
+
+    update = {**normal, "bot_notes": "Updated notes"}
+    proposal = {
+        "ridge-2026": {**retained["ridge-2026"], "bot_notes": "Do not overwrite"},
+        "ridge-alias": {"cfp_url": f"{shared_url}/?ref=feed", "status": "open"},
+        "mountain-pass": update,
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(proposal)))
+    assert dedup_by_url.main([*args, "--lookup-working-set"]) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["ambiguous_urls"] == {"lantern-ridge.example/cfp": sorted(retained)}
+    assert prepared["lookup"] == {normal_url: "mountain-pass"}
+    assert prepared["entries"] == {"mountain-pass": update}
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(prepared["entries"])))
+    assert commit_state.main(["--state", str(state)]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == 1
+    assert dedup_by_url.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["slugs_dropped"] == 0
+    assert json.loads(state.read_text()) == {**retained, "mountain-pass": update}
 
 
 def test_schema_contract_requires_readers_first():
