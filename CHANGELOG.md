@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.32 — 2026-12-17
+
+- feat(check-cfps): record each CFP's lifecycle in its own state (#153)
+
 ## 0.2.31 — 2026-12-16
 
 - chore: commit the Tessl-managed AGENTS.md and CLAUDE.md stubs (#151)
