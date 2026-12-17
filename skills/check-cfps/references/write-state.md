@@ -19,7 +19,7 @@ printf '%s' '<working-set json>' \
   | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/dedup-by-url.py --lookup-working-set
 ```
 
-On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the proposal write. The helper excludes updates whose incoming URL has multiple matches, including alternate spellings of the same URL. It also excludes updates keyed by any slug in those groups, even when the incoming URL changed. Include `ambiguous_urls` (normalized URL to matching edition slugs) once in Step 8's internal run report for manual review. Keep this mapping for schema stamping in item 11. The dedup passes also log these groups to stderr, so omit those stderr warnings from the run output.
+On a non-zero exit, surface the diagnostic and stop before committing. On success, use only the returned `entries` for the proposal write. The helper excludes updates whose incoming URL has multiple matches, including alternate spellings of the same URL. It also excludes updates keyed by any slug in those groups, even when the incoming URL changed. Keep the lookup's `ambiguous_urls` mapping (normalized URL to matching edition slugs) for item 10.
 
 For each remaining entry, `lookup` maps its URL to the existing slug or null. Rewrite the entry's key when a slug is returned and keep its key otherwise. This matters for stored rows too: the dedup pass above may have deleted a stored row's slug as a duplicate, and writing it back under its old key would resurrect the duplicate the dedup just removed (jbaruch/nanoclaw-conferences#24). If the rewrite makes two in-memory entries share a slug, they are both updates to that one state row — apply the priority rules below once for that slug. Continue through the commit and stampers with the schema exclusions in item 11, even if every proposed update was skipped.
 
@@ -51,9 +51,9 @@ Then apply priority rules (earlier wins):
 
 10. **Post-write dedup guard.** After the state write, re-run `dedup-by-url.py` (same invocation as the pre-write pass). This is the deterministic backstop against duplicate resurrection: if any write re-created a slug the pre-write dedup had merged away, this pass collapses it again before the stampers run (jbaruch/nanoclaw-conferences#24). Groups with multiple protected editions remain for manual review. A clean run reports `slugs_dropped: 0`; a non-zero count means the lookup rewrite above was missed — surface it in the run report.
 
-   On a non-zero dedup exit, surface the diagnostic and stop before stamping.
+   Surface the post-write pass's stderr even when it succeeds. On a non-zero exit, stop before stamping. On success, merge the post-write JSON's `ambiguous_urls` into the lookup mapping, keeping all edition slugs seen for each URL. A concurrent writer may have added a protected duplicate after lookup. Include the combined mapping once in Step 8's internal run report for manual review and use it for schema exclusions in item 11.
 
-11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper (owner migration per `references/state-management.md` "Schema version & ownership"). Pass one `--exclude-slug=<slug>` argument for every slug in the lookup's `ambiguous_urls` mapping, even if the lookup returned no eligible entries. For example, for a group with `ridge-2026` and `ridge-2027`, run:
+11. Do NOT hand-stamp `schema_version`. After the state write, run the deterministic stamper (owner migration per `references/state-management.md` "Lifecycle writes"). Pass one `--exclude-slug=<slug>` argument for every distinct slug in the combined `ambiguous_urls` mapping from item 10, even if the lookup returned no eligible entries. For example, for a group with `ridge-2026` and `ridge-2027`, run:
 
    ```bash
    python3 /home/node/.claude/skills/tessl__check-cfps/scripts/stamp-schema-version.py \

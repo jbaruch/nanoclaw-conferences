@@ -183,6 +183,7 @@ def test_missing_state_file_is_no_op_exit_0(dedup_by_url, tmp_path, capsys):
         "notes_merged": 0,
         "fields_inherited": 0,
         "skipped_multi_user_actioned": 0,
+        "ambiguous_urls": {},
         "merges": [],
     }
     assert "state file not found" in captured.err

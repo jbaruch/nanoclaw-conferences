@@ -62,6 +62,7 @@ Output (stdout, JSON last line):
     "notes_merged":     <int>,   # losers whose bot_notes were appended to the winner
     "fields_inherited": <int>,   # missing winner fields filled from losers
     "skipped_multi_user_actioned": <int>,  # groups with multiple protected entries
+    "ambiguous_urls":   {<normalised URL>: [<slug>, ...]},  # skipped groups
     "merges":           [<merge-record>]   # per-group provenance
   }
 
@@ -264,7 +265,7 @@ def dedup(state: dict) -> dict:
     slugs_dropped = 0
     notes_merged = 0
     fields_inherited = 0
-    skipped_multi_user_actioned = 0
+    ambiguous_urls: dict[str, list[str]] = {}
     merges: list[dict] = []
     merge_groups: list[tuple[str, str, list[str]]] = []
 
@@ -281,10 +282,11 @@ def dedup(state: dict) -> dict:
                 )
         winner, skip = _pick_winner(slugs, state)
         if skip:
-            skipped_multi_user_actioned += 1
+            matching_slugs = sorted(slugs)
+            ambiguous_urls[normalised_url] = matching_slugs
             sys.stderr.write(
                 f"dedup-by-url: skipping {normalised_url}: multiple protected "
-                f"entries {sorted(slugs)}; manual review needed\n"
+                f"entries {matching_slugs}; manual review needed\n"
             )
             continue
         assert winner is not None  # _pick_winner only returns None with skip=True
@@ -333,7 +335,8 @@ def dedup(state: dict) -> dict:
         "slugs_dropped": slugs_dropped,
         "notes_merged": notes_merged,
         "fields_inherited": fields_inherited,
-        "skipped_multi_user_actioned": skipped_multi_user_actioned,
+        "skipped_multi_user_actioned": len(ambiguous_urls),
+        "ambiguous_urls": ambiguous_urls,
         "merges": merges,
     }
 
@@ -495,6 +498,7 @@ def main(argv: list[str]) -> int:
                         "notes_merged": 0,
                         "fields_inherited": 0,
                         "skipped_multi_user_actioned": 0,
+                        "ambiguous_urls": {},
                         "merges": [],
                     }
                 )

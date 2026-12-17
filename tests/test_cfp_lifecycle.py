@@ -281,6 +281,60 @@ def test_step_8_skips_new_url_for_ambiguous_target(
     assert json.loads(capsys.readouterr().out)["ambiguous_urls"] == prepared["ambiguous_urls"]
 
 
+def test_step_8_reports_and_excludes_duplicate_added_after_lookup(
+    dedup_by_url, commit_state, stamp_schema_version, state, monkeypatch, capsys
+):
+    shared_url = "https://sessionize.com/ridge-2027"
+    legacy = {"cfp_url": f"{shared_url}/?source=feed", "status": "sent", "schema_version": 1}
+    unrelated = {"status": "open", "schema_version": 1}
+    state.write_text(json.dumps({"ridge-2026": legacy, "mountain-pass": unrelated}))
+    dedup_args = ["--state-path", str(state)]
+    write_args = ["--state", str(state)]
+
+    assert dedup_by_url.main(dedup_args) == 0
+    assert json.loads(capsys.readouterr().out)["skipped_multi_user_actioned"] == 0
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"mountain-pass": unrelated})))
+    assert dedup_by_url.main([*dedup_args, "--lookup-working-set"]) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["ambiguous_urls"] == {}
+
+    # The confirmation writer commits after the discovery snapshot.
+    confirmation = {
+        "cfp_url": shared_url,
+        "status": "sent",
+        "user_actioned": True,
+        "submitted_talks": ["Maps of the Moss"],
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"ridge-2027": confirmation})))
+    assert commit_state.main([*write_args, "--submission-confirmed"]) == 0
+    confirmed = json.loads(state.read_text())["ridge-2027"]
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(prepared["entries"])))
+    assert commit_state.main(write_args) == 0
+    capsys.readouterr()
+
+    assert dedup_by_url.main(dedup_args) == 0
+    captured = capsys.readouterr()
+    post_write = json.loads(captured.out)
+    assert post_write["slugs_dropped"] == 0
+    assert post_write["skipped_multi_user_actioned"] == 1
+    assert "sessionize.com/ridge-2027" in captured.err and "manual review needed" in captured.err
+    ambiguous_urls = prepared["ambiguous_urls"]
+    for url, slugs in post_write["ambiguous_urls"].items():
+        ambiguous_urls[url] = sorted(set(ambiguous_urls.get(url, [])) | set(slugs))
+    report = {"ambiguous_urls": ambiguous_urls}
+    assert report == {"ambiguous_urls": {"sessionize.com/ridge-2027": ["ridge-2026", "ridge-2027"]}}
+    excluded = [
+        f"--exclude-slug={slug}" for slugs in report["ambiguous_urls"].values() for slug in slugs
+    ]
+    assert stamp_schema_version.main([*write_args, *excluded]) == 0
+    assert json.loads(capsys.readouterr().out)["stamped"] == 1
+    assert json.loads(state.read_text()) == {
+        "ridge-2026": legacy,
+        "ridge-2027": confirmed,
+        "mountain-pass": {**unrelated, "schema_version": 2},
+    }
+
+
 def test_schema_contract_requires_readers_first():
     contract = Path(__file__).resolve().parents[1] / "skills/check-cfps/state-schema.md"
     text = " ".join(contract.read_text().split())

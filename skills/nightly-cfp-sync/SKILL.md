@@ -46,7 +46,7 @@ Also read `research_warnings` from that report, defaulting to an empty array whe
 
 Read `policy_warnings` the same way. If non-empty, send one short notice naming each operator policy file that could not be used and its diagnostic, and say the run went on without that filter. This notice also selects `surfaced` in Step 3.
 
-Read `ambiguous_urls` from the report, defaulting to an empty object. If present and non-empty, send one short manual-review notice listing each normalized CFP URL and its matching editions once. Updates for those URLs were skipped. This notice selects `surfaced` in Step 3. Continue to the verification and cursor checks.
+Read `ambiguous_urls` from the report, defaulting to an empty object. If present and non-empty, send one short manual-review notice listing each normalized CFP URL and its matching editions once. These editions were excluded from schema stamping. This notice selects `surfaced` in Step 3. Continue to the verification and cursor checks.
 
 `verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed normally. `"skipped"` means the freshness heartbeat did NOT advance (the verify driver was skipped or Sessionize was fully unreachable), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not run this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
 
