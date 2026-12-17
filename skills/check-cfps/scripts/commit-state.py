@@ -107,11 +107,7 @@ def _atomic_write_json(path, payload):
         os.chmod(tmp.name, mode)
         os.replace(tmp.name, path)
         replaced = True
-        parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(parent_fd)
-        finally:
-            os.close(parent_fd)
+        state_lock.sync_state_directory(path)
     finally:
         if not replaced:
             if not tmp.closed:

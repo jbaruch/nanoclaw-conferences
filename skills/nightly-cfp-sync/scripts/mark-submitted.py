@@ -22,6 +22,7 @@ replaying their revision pairs.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import subprocess
@@ -171,12 +172,25 @@ def plan(mails: list[dict], records: dict, today: str) -> tuple[dict, list[dict]
     return updates, archive, sorted(set(unmatched))
 
 
+def _commit_script() -> Path:
+    return INSTALLED_COMMIT if INSTALLED_COMMIT.exists() else SOURCE_COMMIT
+
+
+def _sync_state_directory() -> None:
+    sibling = _commit_script().with_name("state_lock.py")
+    spec = importlib.util.spec_from_file_location("state_lock", sibling)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {sibling}; restore the CFP script bundle")
+    state_lock = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(state_lock)
+    state_lock.sync_state_directory(STATE)
+
+
 def commit(updates: dict) -> list[dict]:
-    script = INSTALLED_COMMIT if INSTALLED_COMMIT.exists() else SOURCE_COMMIT
     done = subprocess.run(
         [
             sys.executable,
-            str(script),
+            str(_commit_script()),
             "--state",
             str(STATE),
             "--submission-confirmed",
@@ -211,6 +225,9 @@ def run(
         if on_committed is not None:
             for pair in committed:
                 on_committed(pair["edition"], pair["revision"])
+    elif archive:
+        # A previous write may have renamed the state file before its sync failed.
+        _sync_state_directory()
     for mail in archive:
         api("POST", f"/messages/{mail['id']}/modify", body={"removeLabelIds": ["INBOX"]})
     return {"marked": sorted(updates), "archived": len(archive), "unmatched": unmatched}
