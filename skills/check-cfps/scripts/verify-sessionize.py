@@ -75,7 +75,8 @@ Output (stdout, JSON):
    "official_submission_urls": ["<original cfpLink from a verified decision>", ...],
    "non_sessionize": ["<id>", ...],           # caller marks _verified_this_run
    "evidence": {"run_date", "slugs_expected", "sessionize_total", "live_call",
-                "verified", "dismissed", "dropped", "verify_failed"}}
+                "catalog_hits", "detail_fetches", "verified", "dismissed", "dropped",
+                "verify_failed"}}
 
 Exit 0 on any handled outcome (live success OR isolated/total verify failure).
 Exit 1 with a stderr diagnostic on unusable input (non-JSON / not an array /

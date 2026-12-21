@@ -15,13 +15,17 @@ The SQLite `scores` table stores one record per edition slug.
 | `result` | JSON object in the gate's normal successful result format, including the website evidence used in the judgment |
 
 The key covers the current candidate evidence, submission link, edition date,
-deadline, speaker profile, relevance criteria, exact Jev questions, pinned model
+deadline, current bounded website preview and its warning, speaker profile,
+relevance criteria, exact Jev questions, pinned model
 version, and routing thresholds. It stores only a digest of the profile and criteria.
-The gate checks local exclusions and compares current inputs before using a record.
-A hit reuses the website preview for up to seven days from scoring, so edits at the
-same URL may take that long to appear in a judgment. Hits do not extend expiry.
-A miss fetches a new preview and asks Jev. Jev failures and failed website previews
-are ineligible for storage. A bounded preview of a large HTML page is eligible when it contains text.
+After checking local exclusions, the gate fetches the preview and compares current
+inputs before using a record. A hit reuses the Jev judgment for up to seven days
+from scoring. Hits do not extend expiry. A miss asks Jev. Failed website previews
+bypass the cache. Jev failures are ineligible for storage. A bounded preview of
+a large HTML page is eligible when it contains text.
+
+The running agent owns the cache file, which has mode `0600`. The gate tightens
+the mode of an existing cache owned by that agent before opening it.
 
 Each batch drops expired records. The owner replaces a stale or older-format
 record after a successful evaluation and leaves newer versions intact until

@@ -29,6 +29,7 @@ import json
 import math
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -179,9 +180,10 @@ def route(fit: float, probabilities: dict) -> str:
     return "model"
 
 
-def cache_key(candidate: dict, evidence: dict, profile: str, criteria: str) -> str:
+def cache_key(candidate: dict, evidence: dict, warning: str, profile: str, criteria: str) -> str:
     inputs = {
         "evidence": evidence,
+        "metadata_warning": warning,
         "cfp_url": candidate.get("cfp_url"),
         "conf_date": candidate.get("conf_date"),
         "deadline": candidate.get("deadline"),
@@ -194,16 +196,41 @@ def cache_key(candidate: dict, evidence: dict, profile: str, criteria: str) -> s
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
 
+def open_cache(path: Path) -> sqlite3.Connection:
+    # Only prepare_cache creates the file, with private permissions.
+    return sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)
+
+
 def prepare_cache(path: Path) -> Path | None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path)) as db, db:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or (info.st_uid, info.st_gid) != (os.geteuid(), os.getegid())
+            ):
+                raise PermissionError("cache must belong to the running agent")
+            if stat.S_IMODE(info.st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+        with closing(open_cache(path)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS scores ("
                 "slug TEXT PRIMARY KEY, schema_version INTEGER NOT NULL, "
                 "cache_key TEXT NOT NULL, expires_at REAL NOT NULL, result TEXT NOT NULL)"
             )
             db.execute("DELETE FROM scores WHERE expires_at <= ?", (time.time(),))
+        final = path.lstat()
+        if (
+            not os.path.samestat(info, final)
+            or (final.st_uid, final.st_gid) != (os.geteuid(), os.getegid())
+            or stat.S_IMODE(final.st_mode) != 0o600
+        ):
+            raise PermissionError("cache ownership or permissions changed")
     except (OSError, sqlite3.Error):
         print("relevance-gate: cache unavailable; check the cache path", file=sys.stderr)
         return None
@@ -212,7 +239,7 @@ def prepare_cache(path: Path) -> Path | None:
 
 def read_cached(path: Path, slug: str, key: str) -> dict | None:
     try:
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_cache(path)) as db:
             row = db.execute(
                 "SELECT result FROM scores WHERE slug = ? AND cache_key = ? "
                 "AND schema_version = ? AND expires_at > ?",
@@ -227,7 +254,7 @@ def read_cached(path: Path, slug: str, key: str) -> dict | None:
 
 def store_cached(path: Path, slug: str, key: str, result: dict) -> None:
     try:
-        with closing(sqlite3.connect(path)) as db, db:
+        with closing(open_cache(path)) as db, db:
             db.execute(
                 "INSERT INTO scores (slug, schema_version, cache_key, expires_at, result) "
                 "VALUES (?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET "
@@ -264,11 +291,16 @@ def score(
     evidence = {key: candidate[key] for key in FIELDS if key in candidate}
     cfp_url = candidate.get("cfp_url")
     preview_url = candidate.get("website") or cfp_url or ""
-    key = cache_key(candidate, evidence, profile, criteria) if cache is not None else ""
-    if cache is not None and (cached := read_cached(cache, slug, key)) is not None:
-        return cached
     meta = (fetch or metadata)(preview_url)
     evidence["website_description"] = meta["description"]
+    if preview_url and meta["warning"] and not meta["description"]:
+        cache = None
+    if cache is not None:
+        key = cache_key(candidate, evidence, meta["warning"], profile, criteria)
+        if (cached := read_cached(cache, slug, key)) is not None:
+            return cached
+    else:
+        key = ""
     state = {"candidate": evidence, "speaker_profile": profile, "relevance_criteria": criteria}
     try:
         answers = ask_jev(state, client_path=client_path, transport=transport)
@@ -310,7 +342,7 @@ def score(
             f"kind={kind}, probability={kind_probability:.3f}"
         ),
     }
-    if cache is not None and (not preview_url or not meta["warning"] or meta["description"]):
+    if cache is not None:
         store_cached(cache, slug, key, result)
     return result
 

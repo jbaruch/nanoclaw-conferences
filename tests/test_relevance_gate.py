@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import urllib.request
 from email.message import Message
@@ -751,16 +752,16 @@ def test_paid_call_replay_preserves_verdicts(
     assert {key: len(value) for key, value in calls.items()} == {
         "catalog": 1,
         "detail": 2,
-        "website": 2,
+        "website": 3,
         "jev": 2,
     }, calls
     assert set(calls["detail"]) == {"absent", "newly-closed"}
     assert set(calls["jev"]) == {"stored-open", "absent"}
-    assert raw["unchanged"]["website"] not in calls["website"]
+    assert raw["unchanged"]["website"] in calls["website"]
 
 
 @pytest.mark.parametrize(
-    "change", ["evidence", "profile", "criteria", "question", "model", "expiry"]
+    "change", ["evidence", "website text", "profile", "criteria", "question", "model", "expiry"]
 )
 def test_changed_relevance_inputs_refresh_cached_score(gate, tmp_path, monkeypatch, change):
     cache = gate.prepare_cache(tmp_path / "scores.sqlite3")
@@ -776,12 +777,16 @@ def test_changed_relevance_inputs_refresh_cached_score(gate, tmp_path, monkeypat
 
     monkeypatch.setattr(gate, "ask_jev", ask)
 
+    description = "Developer programme"
+
     def fetch(url):
-        return {"description": "Developer programme", "warning": ""}
+        return {"description": description, "warning": ""}
 
     assert gate.score(candidate, profile, criteria, fetch=fetch, cache=cache)["verdict"] == "open"
     if change == "evidence":
         candidate["name"] = "Updated conference"
+    elif change == "website text":
+        description = "Updated developer programme"
     elif change == "profile":
         profile += " and Java"
     elif change == "criteria":
@@ -793,6 +798,25 @@ def test_changed_relevance_inputs_refresh_cached_score(gate, tmp_path, monkeypat
     else:
         now += gate.CACHE_SECONDS
     assert gate.score(candidate, profile, criteria, fetch=fetch, cache=cache)["verdict"] == "model"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "legacy"])
+def test_relevance_cache_uses_private_permissions(gate, tmp_path, monkeypatch, existing):
+    monkeypatch.setattr(gate.time, "time", lambda: 100_000)
+    path = tmp_path / "scores.sqlite3"
+    if existing:
+        path.touch()
+        path.chmod(0o644)
+    old_umask = os.umask(0o022)
+    try:
+        assert gate.prepare_cache(path) == path
+        gate.store_cached(path, "edition", "inputs", {"verdict": "open"})
+    finally:
+        os.umask(old_umask)
+    info = path.stat()
+    assert stat.S_IMODE(info.st_mode) == 0o600
+    assert (info.st_uid, info.st_gid) == (os.geteuid(), os.getegid())
+    assert gate.read_cached(path, "edition", "inputs") == {"verdict": "open"}
 
 
 def test_relevance_preserves_local_exclusions_before_using_cache(gate):

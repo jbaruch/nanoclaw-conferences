@@ -37,7 +37,8 @@ Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
 docstring and constants.
 
-The helper reuses successful scores and website previews for unchanged edition inputs.
+The helper reuses successful scores when edition inputs and the current bounded
+website preview match.
 See the [cache schema](../relevance-cache-schema.md). Persist only the existing
 `status` and `bot_notes` fields. The CFP record schema remains version 1;
 the morning brief continues consuming that schema. The helper preserves
