@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.33 — 2026-12-21
+
+- fix(check-cfps): reuse catalog facts and relevance scores (#155)
+
 ## 0.2.32 — 2026-12-17
 
 - feat(check-cfps): record each CFP's lifecycle in its own state (#153)
