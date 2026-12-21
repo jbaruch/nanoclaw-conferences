@@ -9,6 +9,7 @@ Referenced from `check-cfps` SKILL.md (Resume guard). Per `coding-policy: statef
 ```
 cfp-run/
   manifest.json        run bookkeeping
+  catalog.json         Step 2 slug map for Step 5
   fetch.json           saved stage artifacts (one file per saved stage)
   candidates.json
   verify.json
@@ -22,7 +23,7 @@ cfp-run/
 
 ## Reader
 
-`scripts/run-state.py load <stage>` only. No other skill or script reads these artifacts; they are scratch state for a single in-flight run, distinct from `cfp-state.json` (the durable, owned CFP data).
+`scripts/run-state.py load <stage>` only. The Step 5 verifier also reads the catalog and its manifest entry; they are scratch state for a single in-flight run, distinct from `cfp-state.json` (the durable, owned CFP data).
 
 ## manifest.json shape
 
@@ -46,10 +47,17 @@ The check-cfps pipeline checkpoints these stages in order. Each is the JSON arti
 
 | Stage | Produced after | Artifact |
 |-------|----------------|----------|
+| `catalog` | Step 2 discovery script | `{schema_version: 1, events: {slug: raw universal event or null}}` |
 | `fetch` | Step 3 fetch script | `check-cfps-fetch.py` stdout (`{cfps, warnings, sources, feed_failure, checked_at}`) |
 | `candidates` | Steps 2–4 merge | the merged, slug-deduped candidate pool (Sessionize + fetch; interactive runs also include web-search results) |
 | `verify` | Step 5 driver | `verify-sessionize.py` stdout (`{prep, results, decisions, summary, non_sessionize, evidence}`) |
 | `working_set` | Steps 5–7 | the in-memory entry set (verified + relevance + travel applied) about to be written in Step 8 |
+
+Discovery saves the catalog through `run-state.py`. The map includes tracked and
+filtered slugs. Conflicting duplicate records become null. Step 5 accepts version
+1 from the current UTC day's manifest and falls back to detail for missing
+or unusable records or checkpoints. Scheduled runs invalidate the prior catalog
+before discovery. Reuse during same-day continuation follows the checkpoint lifecycle.
 
 Stage-name validation is defined by `STAGE_RE` in `skills/check-cfps/scripts/run-state.py`. The table above names the pipeline's checkpoints.
 

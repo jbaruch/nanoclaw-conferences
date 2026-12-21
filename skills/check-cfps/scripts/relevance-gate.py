@@ -9,8 +9,9 @@ The installed Jev client makes one request per candidate. The fit and audience
 probabilities determine the route.
 
 Output: parallel JSON array of {slug, verdict: open|dismiss|model|preserve,
-reason, fit?, kind?, probabilities?, evidence?, metadata_warning}. No state file is written.
-Scores are run artifacts; callers persist only the existing status/bot_notes.
+reason, fit?, kind?, probabilities?, evidence?, metadata_warning}.
+Successful scores may be reused from the skill-owned relevance cache.
+Callers persist only the existing status/bot_notes in CFP state.
 User-actioned and geo-dismissed rows are preserved without any network call.
 Tiers 1 and 2 must run before this helper; pass only Tier 3 rows.
 
@@ -22,14 +23,18 @@ Exit 2: bad stdin/arguments; fix the input and rerun.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
 import os
+import sqlite3
 import subprocess
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import website_meta
@@ -42,6 +47,9 @@ LOW_FIT = 0.35
 KIND_PROBABILITY = 0.80
 REQUEST_SECONDS = 30
 WORKERS = 4
+CACHE_PATH = Path("/workspace/group/state/cfp-relevance.sqlite3")
+CACHE_VERSION = 1
+CACHE_SECONDS = 7 * 24 * 60 * 60
 FIELDS = (
     "name",
     "description",
@@ -171,6 +179,67 @@ def route(fit: float, probabilities: dict) -> str:
     return "model"
 
 
+def cache_key(candidate: dict, evidence: dict, profile: str, criteria: str) -> str:
+    inputs = {
+        "evidence": evidence,
+        "cfp_url": candidate.get("cfp_url"),
+        "conf_date": candidate.get("conf_date"),
+        "deadline": candidate.get("deadline"),
+        "profile": profile,
+        "criteria": criteria,
+        "questions": json.dumps(QUESTIONS),
+        "model": MODEL,
+        "thresholds": [HIGH_FIT, LOW_FIT, KIND_PROBABILITY],
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def prepare_cache(path: Path) -> Path | None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS scores ("
+                "slug TEXT PRIMARY KEY, schema_version INTEGER NOT NULL, "
+                "cache_key TEXT NOT NULL, expires_at REAL NOT NULL, result TEXT NOT NULL)"
+            )
+            db.execute("DELETE FROM scores WHERE expires_at <= ?", (time.time(),))
+    except (OSError, sqlite3.Error):
+        print("relevance-gate: cache unavailable; check the cache path", file=sys.stderr)
+        return None
+    return path
+
+
+def read_cached(path: Path, slug: str, key: str) -> dict | None:
+    try:
+        with closing(sqlite3.connect(path)) as db:
+            row = db.execute(
+                "SELECT result FROM scores WHERE slug = ? AND cache_key = ? "
+                "AND schema_version = ? AND expires_at > ?",
+                (slug, key, CACHE_VERSION, time.time()),
+            ).fetchone()
+        if row is not None:
+            return json.loads(row[0])
+    except (sqlite3.Error, ValueError):
+        print("relevance-gate: cache read failed; refreshing this score", file=sys.stderr)
+    return None
+
+
+def store_cached(path: Path, slug: str, key: str, result: dict) -> None:
+    try:
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "INSERT INTO scores (slug, schema_version, cache_key, expires_at, result) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(slug) DO UPDATE SET "
+                "schema_version = excluded.schema_version, cache_key = excluded.cache_key, "
+                "expires_at = excluded.expires_at, result = excluded.result "
+                "WHERE scores.schema_version <= excluded.schema_version",
+                (slug, CACHE_VERSION, key, time.time() + CACHE_SECONDS, json.dumps(result)),
+            )
+    except sqlite3.Error:
+        print("relevance-gate: cache write failed; check the cache path", file=sys.stderr)
+
+
 def score(
     candidate: dict,
     profile: str,
@@ -179,6 +248,7 @@ def score(
     client_path: Path | None = None,
     transport=None,
     fetch=None,
+    cache: Path | None = None,
 ) -> dict:
     slug = candidate["slug"]
     notes = candidate.get("bot_notes") or ""
@@ -194,6 +264,9 @@ def score(
     evidence = {key: candidate[key] for key in FIELDS if key in candidate}
     cfp_url = candidate.get("cfp_url")
     preview_url = candidate.get("website") or cfp_url or ""
+    key = cache_key(candidate, evidence, profile, criteria) if cache is not None else ""
+    if cache is not None and (cached := read_cached(cache, slug, key)) is not None:
+        return cached
     meta = (fetch or metadata)(preview_url)
     evidence["website_description"] = meta["description"]
     state = {"candidate": evidence, "speaker_profile": profile, "relevance_criteria": criteria}
@@ -202,7 +275,7 @@ def score(
         fit = answers["fit"]
         probabilities = answers["kind"]["probabilities"]
         verdict = route(fit, probabilities)
-    except (JevUnavailable, ValueError, TypeError, RecursionError) as exc:
+    except (JevUnavailable, KeyError, ValueError, TypeError, RecursionError) as exc:
         return {
             "slug": slug,
             "verdict": "model",
@@ -223,7 +296,7 @@ def score(
         if review_reason:
             verdict = "model"
     prefix = "Dismissed: " if verdict == "dismiss" else ""
-    return {
+    result = {
         "slug": slug,
         "verdict": verdict,
         "fit": fit,
@@ -237,6 +310,9 @@ def score(
             f"kind={kind}, probability={kind_probability:.3f}"
         ),
     }
+    if cache is not None and (not preview_url or not meta["warning"] or meta["description"]):
+        store_cached(cache, slug, key, result)
+    return result
 
 
 def main(argv=None) -> int:
@@ -246,6 +322,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--jev-client", type=Path, help="trusted launcher pin to the installed Jev client"
     )
+    parser.add_argument("--cache", type=Path, default=CACHE_PATH)
     parser.add_argument("--fetch-meta", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.fetch_meta is not None:
@@ -279,10 +356,12 @@ def main(argv=None) -> int:
     except (ValueError, RecursionError):
         print("relevance-gate: supply a JSON array of objects with nonempty slugs", file=sys.stderr)
         return 2
+    cache = prepare_cache(args.cache) if candidates else None
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(
             pool.map(
-                lambda row: score(row, profile, criteria, client_path=args.jev_client), candidates
+                lambda row: score(row, profile, criteria, client_path=args.jev_client, cache=cache),
+                candidates,
             )
         )
     print(json.dumps(results, ensure_ascii=False))

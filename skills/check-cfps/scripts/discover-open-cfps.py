@@ -24,7 +24,8 @@ with `slug` = last path segment of `cfpLink`, `cfp_url` = `cfpLink`,
 `conf_date` = `eventDates.start` (the nested universal-event shape the host's
 `normalizeSessionizeEvent` reads). Slugs already present in cfp-state.json (any
 status) are skipped — Step 2 only surfaces genuinely new candidates; the stored
-cohort is re-verified separately in Step 5.
+cohort is re-verified in Step 5. With --save-catalog, persist the per-pass
+slug map before applying discovery filters, including tracked slugs.
 
 Config (host-injected container env, see README): `SESSIONIZE_SPEAKER_KEY`
 (required; sent as `X-API-KEY`, the same key the host's open-cfps handler used)
@@ -45,6 +46,7 @@ unreadable.
 import argparse
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -133,6 +135,16 @@ def build_candidates(events: object, existing_slugs: set[str]) -> dict:
     }
 
 
+def catalog_by_slug(events: list) -> dict:
+    """Index every usable slug before discovery filters; conflicting duplicates need detail."""
+    catalog: dict = {}
+    for event in events:
+        slug = _slug_from_cfp_link(_obj(event).get("cfpLink"))
+        if slug is not None:
+            catalog[slug] = event if catalog.get(slug, event) == event else None
+    return catalog
+
+
 def fetch_open_cfps(base: str, api_key: str) -> list:
     """GET the open-cfps list from the Sessionize universal API. Raises on
     transport/HTTP/decode failure or a non-array body — the caller turns any
@@ -167,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Deterministic Sessionize open-CFP discovery for check-cfps Step 2."
     )
     parser.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH)
+    parser.add_argument("--save-catalog", action="store_true", help="save the Step 5 checkpoint")
     args = parser.parse_args(argv)
 
     api_key = os.environ.get("SESSIONIZE_SPEAKER_KEY")
@@ -198,6 +211,22 @@ def main(argv: list[str] | None = None) -> int:
             f"discover-open-cfps: open-cfps fetch failed: {type(exc).__name__}: {exc}\n"
         )
         return 1
+
+    if args.save_catalog:
+        try:
+            subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("run-state.py")), "save", "catalog"],
+                input=json.dumps({"schema_version": 1, "events": catalog_by_slug(events)}),
+                text=True,
+                stdout=subprocess.DEVNULL,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            print(
+                "discover-open-cfps: could not save catalog; check the run-state directory",
+                file=sys.stderr,
+            )
+            return 1
 
     print(json.dumps(build_candidates(events, existing)))
     return 0

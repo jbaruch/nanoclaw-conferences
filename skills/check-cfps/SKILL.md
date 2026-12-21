@@ -38,17 +38,17 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py begin
 ```
 
 - `{"resume": false}` — fresh run. Proceed from Step 2.
-- `{"resume": true, "completed": [...]}` — a run begun earlier today was interrupted. For each stage already in `completed`, reload its artifact with `run-state.py load <stage>` instead of recomputing it, and resume at the first step whose stage is absent.
+- `{"resume": true, "completed": [...]}` — a run begun earlier today was interrupted. Skip Step 2 only if a saved `candidates` stage already includes its candidates. For each completed stage after Step 2, reload its artifact with `run-state.py load <stage>` instead of recomputing it, and resume at the first step whose stage is absent.
 
 **New interactive lead request:** if `begin` returns a saved `candidates` stage from an earlier invocation, invalidate `candidates verify working_set verify-evidence` with `run-state.py`, then resume from the remaining stages so Step 4 reviews the new lead. Abort on a non-zero exit. Do not invalidate on a continuation of the same request.
 
 **Scheduled override:** after `begin`, invalidate prior pipeline artifacts, ignore its saved `completed` list, and proceed from Step 2. Abort on a non-zero exit. Initialize this invocation's `research_warnings` and `policy_warnings` to empty arrays.
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py invalidate fetch candidates verify working_set verify-evidence
+python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py invalidate catalog fetch candidates verify working_set verify-evidence
 ```
 
-Stages, in pipeline order: `fetch` (Step 3), `candidates` (Steps 2–4 merge), `verify` (Step 5 driver), `working_set` (Steps 5–7, ready for Step 8). After producing each stage's artifact, persist it:
+Stages, in pipeline order: `catalog` (saved by Step 2), `fetch` (Step 3), `candidates` (Steps 2–4 merge), `verify` (Step 5 driver), `working_set` (Steps 5–7, ready for Step 8). Persist the remaining stage artifacts as they are produced:
 
 ```bash
 echo '<artifact json>' | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py save <stage>
@@ -59,10 +59,10 @@ Resume is best-effort — stages are idempotent and Step 5 re-verifies the full 
 ## Step 2 — Sessionize speaker API candidates
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/discover-open-cfps.py
+python3 /home/node/.claude/skills/tessl__check-cfps/scripts/discover-open-cfps.py --save-catalog
 ```
 
-Discovers new Sessionize open-CFP candidates deterministically (needs the host-injected `SESSIONIZE_SPEAKER_KEY`; reads `/workspace/group/cfp-state.json` to skip already-tracked slugs). Do NOT call the Sessionize API or parse its response inline — that is the script's job (jbaruch/nanoclaw-conferences#9). Parse stdout `{candidates, counts}` and carry `candidates` into the pool. Abort if the script exits non-zero (an outage must not read as "0 new CFPs"). Do not write to state here. The candidate shape and filter rules are the script's contract (`scripts/discover-open-cfps.py` docstring).
+Discovers new Sessionize open-CFP candidates deterministically (needs the host-injected `SESSIONIZE_SPEAKER_KEY`; reads `/workspace/group/cfp-state.json` to skip already-tracked slugs). Do NOT call the Sessionize API or parse its response inline — that is the script's job (jbaruch/nanoclaw-conferences#9). Parse stdout `{candidates, counts}` and carry `candidates` into the pool. Abort if the script exits non-zero (an outage must not read as "0 new CFPs"). The script checkpoints the full slug map for Step 5. The candidate shape and filter rules are the script's contract (`scripts/discover-open-cfps.py` docstring).
 
 ## Step 3 — Run fetch-and-filter script
 
@@ -128,15 +128,15 @@ Verify two cohorts:
 
 ### Sessionize-sourced
 
-One deterministic driver does prepare → live per-slug verification → apply in a single invocation, calling the Sessionize API itself (host-injected `SESSIONIZE_EVENT_API_KEY`). Make the Sessionize round-trip ONLY through this script — never inline — so its large response stays out of context; do not derive slugs, join results, or pick verdicts in prose.
+One deterministic driver does prepare → catalog lookup with live detail fallback → apply in a single invocation, calling the Sessionize API itself (host-injected `SESSIONIZE_EVENT_API_KEY`). Make the Sessionize round-trip ONLY through this script — never inline — so its large response stays out of context; do not derive slugs, join results, or pick verdicts in prose.
 
-Pass the entries to verify on stdin as a JSON array — one object per new candidate (Steps 2–4) and per stored `open`/`approved` row — each `{id, cohort: "new"|"stored", cfp_url, source?, slug?}`:
+Pass the entries to verify on stdin as a JSON array — one object per new candidate (Steps 2–4) and per stored `open`/`approved` row — each `{id, cohort: "new"|"stored", cfp_url, source?, slug?, city?, conf_date?, deadline?}`:
 
 ```bash
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/verify-sessionize.py
 ```
 
-It verifies the Sessionize cohort against the live API (host-injected `SESSIONIZE_EVENT_API_KEY`) and writes the `verify-evidence.json` marker Step 8's stamp reads, emitting `{prep, results, decisions, summary, non_sessionize, evidence}` — the routing, verdict rules, and per-slug failure contract are the script's (`scripts/verify-sessionize.py` docstring). **Checkpoint:** `save verify` (this output). Send `non_sessionize` ids to the branch below. Apply each decision to the working set:
+It uses the Step 2 catalog and requests live detail for absent, incomplete, or conflicting records (host-injected `SESSIONIZE_EVENT_API_KEY`). It writes the `verify-evidence.json` marker Step 8's stamp reads, emitting `{prep, results, decisions, summary, non_sessionize, evidence}` — the routing, verdict rules, and per-slug failure contract are the script's (`scripts/verify-sessionize.py` docstring). **Checkpoint:** `save verify` (this output). Send `non_sessionize` ids to the branch below. Apply each decision to the working set:
 - `verified` → set `deadline` to the decision's value, mark `_verified_this_run: true`, clear the stale markers per `references/contracts.md` (`stale: false`, strip the canonical `⚠️ STALE DATA` prefix, drop `_verify_skipped`), and attach the decision's `event` fields (e.g. `expenses_covered`) in memory for Steps 6/8.
 - `dismiss` → `status: "dismissed"`, `bot_notes` = the decision's `bot_notes`.
 - `drop` → drop the new candidate.
@@ -188,7 +188,7 @@ It returns a parallel array of `{slug, verdict, country, reason}`:
 - Exit 1 (policy missing or malformed): add its stderr to this run's `policy_warnings`, then run Tiers 1–3 without the geo gate.
 - Exit 2: the input was not an array of objects with a `slug`; fix it and rerun.
 
-Country resolution and the verdict rules: `geo-gate.py` docstring.
+Country resolution and the verdict rules: `geo-gate.py` docstring. Preserve user-actioned and geo-dismissed rows before routing the rest through Tiers 1–3.
 
 **Tier 1 — javaconferences.org auto-approve:** `status: "approved"`, `bot_notes: "Auto-approved: javaconferences.org source"`.
 
@@ -200,7 +200,7 @@ Country resolution and the verdict rules: `geo-gate.py` docstring.
 skills/check-cfps/references/jev-relevance.md
 ```
 
-Run its helper on every remaining candidate, including stored `open`/`approved` rows. Use the live speaker profile and local relevance criteria. Sessionize's universal API has no descriptions or tags; the helper combines existing metadata with bounded public website evidence from meta descriptions, headings, paragraphs and list items.
+Run its helper on the remaining candidates, including stored `open`/`approved` rows, after applying the local exclusions. Use the live speaker profile and local relevance criteria. Sessionize's universal API has no descriptions or tags; the helper combines existing metadata with bounded public website evidence from meta descriptions, headings, paragraphs and list items.
 
 - `open` → `status: "open"`, `bot_notes` = the helper's reason.
 - `dismiss` → `status: "dismissed"`, `bot_notes` = the helper's substantive reason, including scores.
@@ -215,7 +215,7 @@ Run its helper on every remaining candidate, including stored `open`/`approved` 
 
 For a model case, cite specific evidence in `bot_notes`; missing evidence stays uncertain. Scheduled new candidates with insufficient evidence stay eligible for discovery without a persisted dismissal or `open` claim. For an existing row, preserve its prior relevance decision while refreshing verified metadata and travel results. Add uncertain names to `research_warnings`. There is no automatic relevance default for Sessionize.
 
-Tier 3 covers the full cohort every run. On first rollout, rescore all existing `open`/`approved` rows through these same steps; preserve user actions, geo dismissals and Tier 1 approval. A Jev `dismiss` overrides `shown_in_brief` stickiness in Step 8. During that initial backfill, an evidenced Sonnet dismissal also overrides stickiness for a row whose prior notes lack `Jev relevance v1:`; prefix the new substantive notes with `Dismissed: Jev relevance v1: Sonnet —`. A Jev error or uncertain model judgment never overrides stickiness.
+Tier 3 evaluates eligible rows on cache misses and reuses matching scores on cache hits. On first rollout, evaluate existing `open`/`approved` rows through these same steps; preserve user actions, geo dismissals and Tier 1 approval. A Jev `dismiss` overrides `shown_in_brief` stickiness in Step 8. During that initial backfill, an evidenced Sonnet dismissal also overrides stickiness for a row whose prior notes lack `Jev relevance v1:`; prefix the new substantive notes with `Dismissed: Jev relevance v1: Sonnet —`. A Jev error or uncertain model judgment never overrides stickiness.
 
 **Priority interest tagging (prefilter → arbitrate).** First check the policy: if `/workspace/group/cfp-priorities.json` is absent, empty, or carries no `priority_interests` (no policy), delete `matched_interests` from every non-`user_actioned` `open`/`approved` entry you process and skip the rest of this paragraph — no policy ⇒ pin everything. (Don't infer "no policy" from an empty prefilter result; a present policy that simply matched nothing also returns no proposals.)
 
