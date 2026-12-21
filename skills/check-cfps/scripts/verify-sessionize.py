@@ -22,7 +22,7 @@ host's `normalizeSessionizeEvent`, src/ipc.ts), so the array it feeds
 already consumes:
 
   prepare(entries)                      -> routing + slug derivation (prep)
-  GET {base}/event?slug=<slug> per slug -> normalized {slug, ...} / {slug,error}
+  catalog hit or GET {base}/event?slug=<slug> -> normalized {slug, ...} / {slug,error}
   apply_results(prep, array)            -> one deterministic decision per entry
 
 A per-slug failure (HTTP error, timeout, bad JSON) is isolated to a
@@ -32,7 +32,7 @@ host's `fetchSessionizeEventsBatch` did; apply turns that entry into
 only this pipeline path moved off them.
 
 Config (host-injected container env, see README): `SESSIONIZE_EVENT_API_KEY`
-(required when there are slugs to verify; sent as the `X-API-KEY` header, the
+(required when there are slugs needing detail; sent as the `X-API-KEY` header, the
 same key the host's `sessionize_get_events` used) and `SESSIONIZE_API_BASE`
 (optional override of the `https://sessionize.com/api/universal` base, for
 tests / future proxying).
@@ -65,7 +65,8 @@ Failure handling — never substitute remembered verdicts:
 
 Input (stdin, JSON array) — the cohort to verify, identical to
 prepare-sessionize-batch.py's input:
-  [{"id", "cohort": "new"|"stored", "cfp_url", "source"?, "slug"?}, ...]
+  [{"id", "cohort": "new"|"stored", "cfp_url", "source"?, "slug"?,
+    "city"?, "conf_date"?, "deadline"?}, ...]
 
 Output (stdout, JSON):
   {"prep": <prepare() output>,
@@ -74,7 +75,8 @@ Output (stdout, JSON):
    "official_submission_urls": ["<original cfpLink from a verified decision>", ...],
    "non_sessionize": ["<id>", ...],           # caller marks _verified_this_run
    "evidence": {"run_date", "slugs_expected", "sessionize_total", "live_call",
-                "verified", "dismissed", "dropped", "verify_failed"}}
+                "catalog_hits", "detail_fetches", "verified", "dismissed", "dropped",
+                "verify_failed"}}
 
 Exit 0 on any handled outcome (live success OR isolated/total verify failure).
 Exit 1 with a stderr diagnostic on unusable input (non-JSON / not an array /
@@ -91,7 +93,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 DEFAULT_RUN_DIR = Path("/workspace/group/state/cfp-run")
@@ -258,12 +260,92 @@ def _write_evidence(run_dir: Path, evidence: dict) -> None:
     (run_dir / EVIDENCE_NAME).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
 
 
-def drive(prep: dict, base: str, api_key: str, run_dir: Path) -> dict:
+def read_catalog(run_dir: Path) -> dict:
+    """Use the catalog only from a current run-state checkpoint."""
+    try:
+        manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("run_date") != _today()
+            or not isinstance(manifest.get("completed"), list)
+            or "catalog" not in manifest["completed"]
+        ):
+            return {}
+        data = json.loads((run_dir / "catalog.json").read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("schema_version") == 1:
+            events = data.get("events")
+            if isinstance(events, dict):
+                return events
+        print("verify-sessionize: unsupported catalog checkpoint; using detail", file=sys.stderr)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        print("verify-sessionize: unreadable catalog checkpoint; using detail", file=sys.stderr)
+    return {}
+
+
+def catalog_results(catalog: dict, prep: dict, entries: list) -> dict:
+    """Resolve complete, unambiguous open editions with the shared normalizer."""
+    results = {}
+    for slug in prep["slugs"]:
+        raw = catalog.get(slug)
+        if not isinstance(raw, dict):
+            continue
+        link = raw.get("cfpLink")
+        if _prepare_mod.derive_slug({"cohort": "new", "cfp_url": link}) != slug:
+            continue
+        event = normalize_event(raw, slug)
+        # Details still supply missing routing, relevance and travel facts.
+        if (
+            not event["cfp_open"]
+            or not all(
+                isinstance(event[k], str) and event[k].strip()
+                for k in ("name", "city", "country", "cfp_end_local", "conf_start")
+            )
+            or type(event["is_online"]) is not bool
+            or type(event["is_user_group"]) is not bool
+            or not {"website", "organizer", "expensesCovered"} <= raw.keys()
+        ):
+            continue
+        try:
+            date.fromisoformat(event["cfp_end_local"][:10])
+            date.fromisoformat(event["conf_start"][:10])
+        except ValueError:
+            continue
+        results[slug] = {"slug": slug, **event}
+
+    by_id = {entry["id"]: entry for entry in entries}
+    for row in prep["sessionize"]:
+        slug = row["slug"]
+        event = results.get(slug)
+        if event is None:
+            continue
+        entry = by_id[row["id"]]
+        for field, observed in (
+            ("cfp_url", event["cfp_url"]),
+            ("city", event["city"]),
+            ("conf_date", event["conf_start"][:10]),
+            ("deadline", event["cfp_end_local"][:10]),
+        ):
+            prior = entry.get(field)
+            if isinstance(prior, str) and prior and prior.rstrip("/") != observed.rstrip("/"):
+                del results[slug]
+                break
+    return results
+
+
+def drive(prep: dict, base: str, api_key: str, run_dir: Path, catalog: dict | None = None) -> dict:
     """Fetch -> apply, writing the evidence marker. `prep` is `prepare()`'s
-    output, built once by the caller; `api_key` is required only when prep has
-    slugs (main() enforces that before calling)."""
+    output, built once by the caller; `api_key` is required only for slugs without
+    a catalog result (main() enforces that before calling)."""
     slugs = prep["slugs"]
-    results = fetch_events(base, api_key, slugs) if slugs else []
+    resolved = dict(catalog or {})
+    detail_slugs = [slug for slug in slugs if slug not in resolved]
+    if detail_slugs:
+        resolved.update(
+            (event["slug"], event) for event in fetch_events(base, api_key, detail_slugs)
+        )
+    results = [resolved[slug] for slug in slugs]
     live_call = bool(slugs)
 
     applied = apply_results(prep, results)
@@ -281,6 +363,8 @@ def drive(prep: dict, base: str, api_key: str, run_dir: Path) -> dict:
         "slugs_expected": len(slugs),
         "sessionize_total": len(prep["sessionize"]) + len(prep["unverifiable"]),
         "live_call": live_call,
+        "catalog_hits": len(slugs) - len(detail_slugs),
+        "detail_fetches": len(detail_slugs),
         "verified": summary["verified"],
         "dismissed": summary["dismissed"],
         "dropped": summary["dropped"],
@@ -345,23 +429,21 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"verify-sessionize: {diagnostic}\n")
         return 1
 
-    # Slug count gates the API-key requirement: a cohort with no Sessionize
-    # slugs (all non_sessionize / unverifiable) verifies without a network call,
-    # so it must not hard-fail on missing config.
+    # Require the event key only when the live catalog leaves detail work.
     prep = prepare(entries)
+    resolved = catalog_results(read_catalog(run_dir), prep, entries)
+    detail_count = len(prep["slugs"]) - len(resolved)
     base = os.environ.get("SESSIONIZE_API_BASE") or DEFAULT_API_BASE
     api_key = os.environ.get("SESSIONIZE_EVENT_API_KEY")
-    if prep["slugs"] and not api_key:
+    if detail_count and not api_key:
         sys.stderr.write(
-            f"verify-sessionize: SESSIONIZE_EVENT_API_KEY is unset but {len(prep['slugs'])} "
+            f"verify-sessionize: SESSIONIZE_EVENT_API_KEY is unset but {detail_count} "
             "slug(s) need live verification\n"
         )
         return 1
 
     try:
-        # api_key is non-None here when slugs exist (guarded above); when there
-        # are no slugs, drive() makes no call and never reads it.
-        output = drive(prep, base, api_key or "", run_dir)
+        output = drive(prep, base, api_key or "", run_dir, resolved)
     except OSError as exc:
         sys.stderr.write(
             f"verify-sessionize: could not write evidence marker: {type(exc).__name__}: {exc}\n"

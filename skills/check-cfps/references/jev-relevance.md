@@ -6,7 +6,7 @@ After the geo gate and Tiers 1–2, pipe the remaining candidate objects to:
 python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance-gate.py
 ```
 
-Each object needs `slug`. Include available `name`, `description`, `tags`,
+Each object needs `slug`. Include available `name`, `description`, `tags`, `conf_date`, `deadline`,
 `city`, `country`, `is_online`, `website`, `cfp_url`, `organizer`,
 `is_user_group`, `source`, `status`, `bot_notes`, and `user_actioned`.
 Attach Sessionize's verified event metadata from Step 5 in memory; do not
@@ -37,7 +37,9 @@ Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
 docstring and constants.
 
-Scores and metadata stay in the run artifact. Persist only the existing
+The helper reuses successful scores when edition inputs and the current bounded
+website preview match.
+See the [cache schema](../relevance-cache-schema.md). Persist only the existing
 `status` and `bot_notes` fields. The CFP record schema remains version 1;
 the morning brief continues consuming that schema. The helper preserves
 user actions and geo-dismissed rows without network requests. It never

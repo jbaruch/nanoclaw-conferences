@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import urllib.request
 from email.message import Message
@@ -172,7 +173,19 @@ def test_cli_processes_the_whole_cohort_in_order(gate, tmp_path, monkeypatch, ca
     monkeypatch.setattr(
         gate, "score", lambda row, *args, **kwargs: {"slug": row["slug"], "verdict": "model"}
     )
-    assert gate.main(["--profile", str(profile), "--criteria", str(profile)]) == 0
+    assert (
+        gate.main(
+            [
+                "--profile",
+                str(profile),
+                "--criteria",
+                str(profile),
+                "--cache",
+                str(tmp_path / "cache.sqlite3"),
+            ]
+        )
+        == 0
+    )
     assert [row["slug"] for row in json.loads(capsys.readouterr().out)] == [
         str(i) for i in range(51)
     ]
@@ -610,3 +623,213 @@ def test_standard_replay_compares_proposed_fit_choice(gate, tmp_path, monkeypatc
     assert contexts == [False, True]
     assert report["compared"] == 1 and report["unavailable"] == []
     assert report["flips"][0]["new"]["routed"] == "unsure"
+
+
+def test_paid_call_replay_preserves_verdicts(
+    gate, discover_open_cfps, verify_sessionize, tmp_path, monkeypatch, capsys
+):
+    from datetime import UTC, datetime
+    from urllib.parse import parse_qs, urlparse
+
+    discover, state_path = discover_open_cfps
+    verify, run_dir = verify_sessionize
+    reference = datetime(2026, 12, 20, tzinfo=UTC)
+
+    class ReplayClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return reference.astimezone(tz)
+
+    monkeypatch.setattr(verify, "datetime", ReplayClock)
+    monkeypatch.setattr(verify, "_today", lambda: "2026-12-20")
+    run_dir.mkdir(exist_ok=True)
+    (run_dir / "manifest.json").write_text(json.dumps({"run_date": "2026-12-20", "completed": []}))
+    slugs = ("stored-open", "absent", "newly-closed", "unchanged")
+    raw = {}
+    entries = []
+    for slug in slugs:
+        end = "2026-12-19" if slug == "newly-closed" else "2027-01-15"
+        link = f"https://sessionize.com/{slug}"
+        raw[slug] = {
+            "name": slug,
+            "cfpLink": link,
+            "cfpDates": {"endUtc": f"{end}T20:00:00Z", "end": end},
+            "eventDates": {"start": "2027-03-01"},
+            "location": {"city": "Berlin", "country": "Germany"},
+            "isOnline": False,
+            "isUserGroup": False,
+            "website": f"https://{slug}.example",
+            "organizer": {"name": "Community"},
+            "expensesCovered": {},
+        }
+        entries.append({"id": slug, "cohort": "stored", "cfp_url": link})
+    state_path.write_text(json.dumps(dict.fromkeys(slugs, {"status": "open"})))
+
+    calls = {"catalog": [], "detail": [], "website": [], "jev": []}
+
+    def sessionize(request, timeout):
+        url = urlparse(request.full_url)
+        if url.path.endswith("/open-cfps"):
+            calls["catalog"].append(url.path)
+            payload = [raw[slug] for slug in ("stored-open", "unchanged")]
+        else:
+            slug = parse_qs(url.query)["slug"][0]
+            calls["detail"].append(slug)
+            payload = raw[slug]
+        return io.BytesIO(json.dumps(payload).encode())
+
+    def metadata(url):
+        calls["website"].append(url)
+        return {"description": "Professional developer programme", "warning": ""}
+
+    def ask(state, **kwargs):
+        calls["jev"].append(state["candidate"]["name"])
+        return {"fit": 0.95, "kind": {"probabilities": distribution()}}
+
+    monkeypatch.setenv("SESSIONIZE_SPEAKER_KEY", "fixture-speaker")
+    monkeypatch.setenv("SESSIONIZE_EVENT_API_KEY", "fixture-event")
+    monkeypatch.setenv("CFP_RUN_STATE_DIR", str(run_dir))
+    monkeypatch.setattr(urllib.request, "urlopen", sessionize)
+    monkeypatch.setattr(gate, "metadata", metadata)
+    monkeypatch.setattr(gate, "ask_jev", ask)
+    monkeypatch.setattr(gate.time, "time", lambda: reference.timestamp())
+    profile = tmp_path / "profile"
+    profile.write_text("Developer tooling")
+    criteria = tmp_path / "criteria"
+    criteria.write_text("Professional developer programme")
+    cache = tmp_path / "scores.sqlite3"
+
+    def candidates(output):
+        return [
+            {**decision["event"], "slug": decision["id"], "deadline": decision["deadline"]}
+            for decision in output["decisions"]
+            if decision["action"] == "verified"
+        ]
+
+    def discovery():
+        assert discover.main(["--state", str(state_path), "--save-catalog"]) == 0
+        assert json.loads(capsys.readouterr().out)["candidates"] == []
+
+    def relevance(rows):
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(rows)))
+        assert (
+            gate.main(
+                ["--profile", str(profile), "--criteria", str(criteria), "--cache", str(cache)]
+            )
+            == 0
+        )
+        return json.loads(capsys.readouterr().out)
+
+    discovery()
+    baseline = verify.drive(
+        verify.prepare(entries), "https://sessionize.com/api/universal", "fixture-event", run_dir
+    )
+    before = [
+        gate.score(row, profile.read_text(), criteria.read_text()) for row in candidates(baseline)
+    ]
+    assert {key: len(value) for key, value in calls.items()} == {
+        "catalog": 1,
+        "detail": 4,
+        "website": 3,
+        "jev": 3,
+    }
+    assert [row["verdict"] for row in relevance(candidates(baseline)[-1:])] == ["open"]
+    for values in calls.values():
+        values.clear()
+
+    discovery()
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(entries)))
+    assert verify.main(["--run-dir", str(run_dir)]) == 0
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["decisions"] == baseline["decisions"]
+    assert {row["id"]: row["action"] for row in replay["decisions"]} == {
+        "stored-open": "verified",
+        "absent": "verified",
+        "newly-closed": "dismiss",
+        "unchanged": "verified",
+    }
+    assert relevance(candidates(replay)) == before
+    assert {key: len(value) for key, value in calls.items()} == {
+        "catalog": 1,
+        "detail": 2,
+        "website": 3,
+        "jev": 2,
+    }, calls
+    assert set(calls["detail"]) == {"absent", "newly-closed"}
+    assert set(calls["jev"]) == {"stored-open", "absent"}
+    assert raw["unchanged"]["website"] in calls["website"]
+
+
+@pytest.mark.parametrize(
+    "change", ["evidence", "website text", "profile", "criteria", "question", "model", "expiry"]
+)
+def test_changed_relevance_inputs_refresh_cached_score(gate, tmp_path, monkeypatch, change):
+    cache = gate.prepare_cache(tmp_path / "scores.sqlite3")
+    now = 100_000
+    monkeypatch.setattr(gate.time, "time", lambda: now)
+    candidate = {"slug": "edition", "name": "Conference", "website": "https://conf.example"}
+    profile, criteria = "Developer tooling", "In person"
+    calls = []
+
+    def ask(state, **kwargs):
+        calls.append(state)
+        return {"fit": 0.95 if len(calls) == 1 else 0.60, "kind": {"probabilities": distribution()}}
+
+    monkeypatch.setattr(gate, "ask_jev", ask)
+
+    description = "Developer programme"
+
+    def fetch(url):
+        return {"description": description, "warning": ""}
+
+    assert gate.score(candidate, profile, criteria, fetch=fetch, cache=cache)["verdict"] == "open"
+    if change == "evidence":
+        candidate["name"] = "Updated conference"
+    elif change == "website text":
+        description = "Updated developer programme"
+    elif change == "profile":
+        profile += " and Java"
+    elif change == "criteria":
+        criteria += " and developer audience"
+    elif change == "question":
+        monkeypatch.setattr(gate, "QUESTIONS", {**gate.QUESTIONS, "fit": {"type": "noul"}})
+    elif change == "model":
+        monkeypatch.setattr(gate, "MODEL", "fixture-next")
+    else:
+        now += gate.CACHE_SECONDS
+    assert gate.score(candidate, profile, criteria, fetch=fetch, cache=cache)["verdict"] == "model"
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "legacy"])
+def test_relevance_cache_uses_private_permissions(gate, tmp_path, monkeypatch, existing):
+    monkeypatch.setattr(gate.time, "time", lambda: 100_000)
+    path = tmp_path / "scores.sqlite3"
+    if existing:
+        path.touch()
+        path.chmod(0o644)
+    old_umask = os.umask(0o022)
+    try:
+        assert gate.prepare_cache(path) == path
+        gate.store_cached(path, "edition", "inputs", {"verdict": "open"})
+    finally:
+        os.umask(old_umask)
+    info = path.stat()
+    assert stat.S_IMODE(info.st_mode) == 0o600
+    assert (info.st_uid, info.st_gid) == (os.geteuid(), os.getegid())
+    assert gate.read_cached(path, "edition", "inputs") == {"verdict": "open"}
+
+
+def test_relevance_preserves_local_exclusions_before_using_cache(gate):
+    class UnusableCache:
+        def __fspath__(self):
+            pytest.fail("local exclusions must skip cache access")
+
+    excluded = {"slug": "edition", "status": "dismissed", "bot_notes": "Auto-dismissed: Geo:"}
+    result = gate.score(
+        excluded,
+        "profile",
+        "criteria",
+        cache=UnusableCache(),
+        fetch=lambda url: pytest.fail("local exclusions must skip website fetch"),
+    )
+    assert result["verdict"] == "preserve"

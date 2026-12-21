@@ -439,3 +439,43 @@ def test_main_happy_path_writes_evidence_and_stdout(verify_sessionize, monkeypat
     assert code == 0
     assert out["evidence"]["verified"] == 1
     assert _evidence(run_dir)["verified"] == 1
+
+
+@pytest.mark.parametrize("gap", ["missing local deadline", "conflicting city", "duplicate"])
+def test_catalog_gap_keeps_detail_authoritative(verify_sessionize, monkeypatch, capsys, gap):
+    verify, run_dir = verify_sessionize
+    slug = "devoxx-be-2026"
+    entry = _entry(slug, slug)
+    raw = {
+        **_RAW_OPEN_EVENT,
+        "website": None,
+        "organizer": None,
+        "expensesCovered": {},
+        "isUserGroup": False,
+    }
+    catalog_row = raw
+    if gap == "missing local deadline":
+        catalog_row = {**raw, "cfpDates": {"endUtc": _RAW_OPEN_EVENT["cfpDates"]["endUtc"]}}
+    elif gap == "conflicting city":
+        entry["city"] = "Other city"
+    else:
+        catalog_row = None
+    run_dir.mkdir(exist_ok=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"run_date": "2026-12-21", "completed": ["catalog"]})
+    )
+    (run_dir / "catalog.json").write_text(
+        json.dumps({"schema_version": 1, "events": {slug: catalog_row}})
+    )
+    monkeypatch.setattr(verify, "_today", lambda: "2026-12-21")
+    monkeypatch.setattr(verify, "_cfp_open", lambda end: end == raw["cfpDates"]["endUtc"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps([entry])))
+    monkeypatch.setenv("SESSIONIZE_EVENT_API_KEY", "fixture-key")
+    calls = []
+    _patch_fetch(monkeypatch, by_slug={slug: raw}, capture=calls)
+
+    assert verify.main(["--run-dir", str(run_dir)]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [url for url, _ in calls] == [f"{_BASE}/event?slug={slug}"]
+    assert out["decisions"][0]["action"] == "verified"
+    assert out["decisions"][0]["event"]["city"] == "Antwerp"

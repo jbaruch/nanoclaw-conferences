@@ -194,3 +194,17 @@ def test_main_unreadable_state_exits_1(discover_open_cfps, monkeypatch, capsys):
 
     assert code == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_catalog_includes_tracked_and_filtered_slugs_and_flags_conflicts(discover_open_cfps):
+    module, _ = discover_open_cfps
+    tracked = _event("tracked")
+    filtered = _event("filtered", is_online=True)
+    duplicate = _event("duplicate")
+    events = [tracked, filtered, duplicate, {**duplicate, "name": "Other edition"}]
+
+    assert module.catalog_by_slug(events) == {
+        "tracked": tracked,
+        "filtered": filtered,
+        "duplicate": None,
+    }
