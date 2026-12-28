@@ -3,10 +3,6 @@ name: nightly-cfp-sync
 description: "Cadence wrapper that runs check-cfps on its own schedule: refresh open CFP data, apply Sessionize verification, update cfp-state.json, emit an observable-silence cursor marker. Triggers: 'cfp sync', 'sync cfps', 'nightly cfp sync', 'refresh cfps nightly'."
 cadence: "30 6 * * * (TZ=local)"
 # agentModel pin renewal (no scanner tracks model pins): revisit when a newer
-
-Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
-
-For each typed Skill call, substitute the registered name for the indicated skill from its provider: `check-cfps` from `jbaruch/nanoclaw-conferences`. Use the name listed by the running agent. Report an unavailable skill.
 # Sonnet tier ships (e.g. Sonnet 5); before bumping, revalidate with a one-shot
 # check-cfps run and confirm verify-sessionize.py fires end-to-end (see #50).
 agentModel: "claude-sonnet-5-5"
@@ -15,6 +11,10 @@ evidence: "cfp-state.json#_last_checked"
 ---
 
 # Nightly CFP Sync
+
+Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
+
+For each typed Skill call, substitute the registered name for the indicated skill from its provider: `check-cfps` from `jbaruch/nanoclaw-conferences`. Use the name listed by the running agent. Report an unavailable skill.
 
 Process steps in order. Do not skip ahead.
 
