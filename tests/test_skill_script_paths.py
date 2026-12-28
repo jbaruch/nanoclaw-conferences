@@ -1,9 +1,6 @@
-"""Every script command path in this plugin's skills resolves to a co-shipped
-script.
-
-NanoClaw mounts each skill at `${SKILL_MOUNT}<skill>/`;
-a command block naming `.../tessl__<skill>/scripts/<file>` must point at
-`skills/<skill>/scripts/<file>` here, for a skill this plugin ships.
+"""Each `${SKILL_MOUNT}<skill>/scripts/<file>` command must resolve to
+`skills/<skill>/scripts/<file>` in a declared skill. The mount includes
+the parent directory and the active provider prefix.
 """
 
 from __future__ import annotations

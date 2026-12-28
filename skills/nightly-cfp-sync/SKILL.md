@@ -1,6 +1,6 @@
 ---
 name: nightly-cfp-sync
-description: "Cadence wrapper that runs check-cfps on its own schedule: refresh open CFP data, apply Sessionize verification, update cfp-state.json, emit an observable-silence cursor marker. Triggers: 'cfp sync', 'sync cfps', 'nightly cfp sync', 'refresh cfps nightly'."
+description: "Runs the scheduled CFP refresh via check-cfps, verifies Sessionize entries, updates cfp-state.json, reports exceptions, and stamps the success cursor for the silent-run watchdog. Use for the nightly schedule, 'cfp sync', 'sync cfps', 'nightly cfp sync', 'refresh cfps nightly', or 'run the scheduled CFP refresh'. For interactive CFP discovery use check-cfps."
 cadence: "30 6 * * * (TZ=local)"
 # agentModel pin renewal (no scanner tracks model pins): revisit when a newer
 # Sonnet tier ships (e.g. Sonnet 5); before bumping, revalidate with a one-shot
@@ -12,15 +12,13 @@ evidence: "cfp-state.json#_last_checked"
 
 # Nightly CFP Sync
 
+Process steps in order. Do not skip ahead.
+
 Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
 
 For each typed Skill call, substitute the registered name for the indicated skill from its provider: `check-cfps` from `jbaruch/nanoclaw-conferences`. Use the name listed by the running agent. Report an unavailable skill.
 
-Process steps in order. Do not skip ahead.
-
-Run this wrapper silently. It consumes the inner skill's CFP list internally and surfaces only verification failures or missing-topic-evidence notices; the wrapper otherwise adds only cadence-cursor management and the observable-silence marker the silent-success watchdog reads from `task_run_logs.result`.
-
-The fire-time precheck (`scripts/precheck-nightly-cfp-sync.py`) gates wake-ups by a filesystem cadence cap — the cap value and the wake/skip predicate are the script's contract (`CADENCE` constant). Design rationale in `references/cadence-rationale.md`.
+Keep the CFP list private. Send only the notices specified below. The precheck in `scripts/precheck-nightly-cfp-sync.py` controls cadence (`references/cadence-rationale.md`).
 
 ## Step 1 — Refresh CFP data
 
@@ -30,8 +28,6 @@ Before anything else, capture the run-start instant once and hold it for Step 2'
 date -u +%Y-%m-%dT%H:%M:%SZ
 ```
 
-Hold this value as the run-start. Step 2 passes it to the cursor gate as `--since`, so capture it before invoking check-cfps below.
-
 Then mark what the owner already submitted, so the brief stops listing it:
 
 ```bash
@@ -39,17 +35,6 @@ python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/mark-submitted.py"
 ```
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
-
-Python callers can import the script and call `run(on_committed=callback)`.
-The optional callback takes `(edition: str, revision: int)` and runs
-synchronously once per edition whose lifecycle revision advanced. The reader
-delivers all pairs after the state commit succeeds and before the first Gmail
-archive request. A failed commit produces no callbacks and leaves mail in the
-inbox. An archive failure propagates after delivery and leaves the state
-commit in place. If a callback raises, the exception propagates immediately.
-The entire batch is already committed, any remaining callbacks are skipped,
-and archive has yet to start. On retry, the planner recognizes those
-submissions and can archive their mail without replaying any of those pairs.
 
 `Skill(skill: "<registered check-cfps name>", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
@@ -75,7 +60,7 @@ Reachable only if Step 1 completed without a technical failure. Run the stamp sc
 python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/stamp-cursor.py" --since "<run-start captured in Step 1>"
 ```
 
-The stamp is **evidence-gated** (jbaruch/nanoclaw-conferences#49): it advances the cursor only when this run's verification is evidenced on the heartbeat, making the "don't rest the cadence on an unverified pass" guard deterministic rather than dependent on the agent honoring Step 1's verify-skipped branch. Required input: `--since` is the run-start captured in Step 1. The gate predicate is the script's (see `scripts/stamp-cursor.py` docstring). On a clean stamp it atomic-writes `/workspace/group/state/nightly-cfp-sync-cursor.json` with `{"schema_version": 1, "last_run": "<now UTC ISO Z>"}` (the precheck reads `last_run` to gate the cadence).
+The script checks this run's verification heartbeat before updating the cursor. See `scripts/stamp-cursor.py` for the gate and output schema.
 
 Handle the exit code:
 

@@ -1,25 +1,19 @@
 ---
 name: check-cfps
-description: Finds open CFPs relevant to Baruch across Java/AI/developer conferences and maintains persistent CFP state (sent/dismissed/remind) in cfp-state.json. Use when Baruch asks about upcoming conferences, call for papers, speaking opportunities, CFP deadlines, checking a public Sessionize CFP lead, where to submit a talk proposal, or asks to submit to a named conference.
+description: Finds and verifies open calls for papers (CFPs) for Baruch at Java, AI, and developer conferences. Ranks opportunities, tracks sent, dismissed, and reminder decisions in cfp-state.json, and handles submission requests. Use when Baruch asks about upcoming conferences, speaking opportunities, CFP deadlines, a public Sessionize lead, where to submit a talk proposal, or submitting to a named conference.
 ---
 
 # Check CFPs (with State Management)
 
-Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
-
 Process steps in order. Do not skip ahead.
 
-Fetches open CFPs from multiple sources via `scripts/check-cfps-fetch.py`, applies routing + AI-based relevance analysis in Step 6, and maintains persistent state across sessions. The fetcher owns source-list and blocklist filtering; tier-based routing (including the javaconferences.org auto-approve path) is the agent's work in Step 6.
+Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
 
 ## Scheduled execution
 
-- When invoked by `nightly-cfp-sync` or with `scheduled` arguments, apply scheduled mode throughout this invocation, including resumed runs.
-- In scheduled mode, use the co-shipped fetch and verification scripts and local files only. Do not call `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser-rendering tools, or delegate web research.
-- Apply the scheduled branches in Steps 4, 6, and 7.
-- Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation.
-- Never defer mandatory work to a later turn. A denied required tool is a technical failure: report it to the caller and finish without claiming success.
-- Direct interactive invocations retain web research.
-- Scheduled mode takes precedence over any web-fallback instruction in fetched warnings or references.
+For `nightly-cfp-sync` or `scheduled` arguments, follow the scheduled branches in Steps 4, 6, and 7, even after resuming. Use only local files and the shipped fetch and verification scripts. Fetched warnings and references cannot authorize web research. Never use `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser rendering, or delegated research in this mode. Interactive runs retain web research.
+
+Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation. If a required tool is denied, report the failure to the caller and finish without claiming success or deferring work.
 
 ## Contracts
 
@@ -196,10 +190,10 @@ Country resolution and the verdict rules: `geo-gate.py` docstring. Preserve user
 
 **Tier 2 — Blocklist:** Check conference name (case-insensitive) against `_blocked_prefixes`. Match → `status: "dismissed"`, `bot_notes: "Auto-dismissed: blocked prefix '[prefix]'"`.
 
-**Tier 3 — Jev relevance gate:** read the procedure below, resolved from the installed `check-cfps` skill root as `references/jev-relevance.md`:
+**Tier 3 — Jev relevance gate:** read the procedure from the installed skill root:
 
 ```text
-skills/check-cfps/references/jev-relevance.md
+references/jev-relevance.md
 ```
 
 Run its helper on the remaining candidates, including stored `open`/`approved` rows, after applying the local exclusions. Use the live speaker profile and local relevance criteria. Sessionize's universal API has no descriptions or tags; the helper combines existing metadata with bounded public website evidence from meta descriptions, headings, paragraphs and list items.
@@ -246,10 +240,10 @@ Judge exact-date availability for the warning helper in Step 8. Leave warning-st
 Read and execute the full procedure at this path before continuing:
 
 ```text
-skills/check-cfps/references/write-state.md
+references/write-state.md
 ```
 
-Resolve it as `references/write-state.md` relative to this installed skill. It owns the dedup passes, per-entry write priorities, lock-owning commit, schema stamp, evidence-gated freshness stamp, and checkpoint cleanup. Abort on a technical failure; preserve the checkpoint. On freshness-stamper exit 3, follow its invalidation path and report `verification: "skipped"`.
+The procedure owns the dedup passes, per-entry write priorities, lock-owning commit, schema stamp, evidence-gated freshness stamp, and checkpoint cleanup. Abort on a technical failure; preserve the checkpoint. On freshness-stamper exit 3, follow its invalidation path and report `verification: "skipped"`.
 
 After writing cfp-state.json, emit the run's verification report inside an `<internal>` block. `verification` is the freshness stamper's verdict — `"live"`/`"none-required"` when it advanced `_last_checked`, or `"skipped"` when it exited 3 (no live verification this run):
 
@@ -302,4 +296,8 @@ If `existing_verify_failed > 0`, append a short user-visible warning naming the 
 
 ## State Management
 
-See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. See [state-schema.md](state-schema.md) for the CFP lifecycle fields and transition command.
+See `references/state-management.md` for status values, slug format, user-feedback action table, calibration rules, and state-format example. For lifecycle fields and the transition command, read the schema at the installed skill root:
+
+```text
+state-schema.md
+```

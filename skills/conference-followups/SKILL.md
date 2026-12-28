@@ -10,11 +10,11 @@ description: >
 
 # Conference Follow-ups
 
+Process steps in order. Do not skip ahead. Main only. Nothing is sent without the owner's tap on that email's card.
+
 For each typed Skill call, substitute the registered name for the indicated skill from its provider: `ask-my-data` from `jbaruch/nanoclaw-admin`, `blog-writer` from `jbaruch/blog-writer`. Use the name listed by the running agent. Report an unavailable skill.
 
 Resolve `HEARTBEAT_ROOT` to the directory containing the registered heartbeat skill from `jbaruch/nanoclaw-admin`.
-
-Process steps in order. Do not skip ahead. Main only. Nothing is sent without the owner's tap on that email's card.
 
 ## Step 1 — Ground the list
 
