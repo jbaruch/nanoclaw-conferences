@@ -2,7 +2,7 @@
 
 ## 0.2.34 — 2026-12-28
 
-- Publish the same committed version to Tessl and ACR independently.
+- ci(publish): publish Conferences to ACR alongside Tessl (#156)
 
 ## 0.2.33 — 2026-12-21
 

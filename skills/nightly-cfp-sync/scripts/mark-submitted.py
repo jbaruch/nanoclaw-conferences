@@ -173,6 +173,11 @@ def plan(mails: list[dict], records: dict, today: str) -> tuple[dict, list[dict]
 
 
 def _commit_script() -> Path:
+    owner = Path(__file__).absolute().parents[1]
+    if owner.name == "acr__jbaruch__nanoclaw-conferences__nightly-cfp-sync":
+        return (
+            owner.parent / "acr__jbaruch__nanoclaw-conferences__check-cfps/scripts/commit-state.py"
+        )
     return INSTALLED_COMMIT if INSTALLED_COMMIT.exists() else SOURCE_COMMIT
 
 

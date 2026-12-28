@@ -5,13 +5,15 @@ description: Finds open CFPs relevant to Baruch across Java/AI/developer confere
 
 # Check CFPs (with State Management)
 
+Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
+
 Process steps in order. Do not skip ahead.
 
 Fetches open CFPs from multiple sources via `scripts/check-cfps-fetch.py`, applies routing + AI-based relevance analysis in Step 6, and maintains persistent state across sessions. The fetcher owns source-list and blocklist filtering; tier-based routing (including the javaconferences.org auto-approve path) is the agent's work in Step 6.
 
 ## Scheduled execution
 
-- When invoked by `tessl__nightly-cfp-sync` or with `scheduled` arguments, apply scheduled mode throughout this invocation, including resumed runs.
+- When invoked by `nightly-cfp-sync` or with `scheduled` arguments, apply scheduled mode throughout this invocation, including resumed runs.
 - In scheduled mode, use the co-shipped fetch and verification scripts and local files only. Do not call `WebSearch`, `WebFetch`, `mcp__nanoclaw__fetch_markdown`, browser-rendering tools, or delegate web research.
 - Apply the scheduled branches in Steps 4, 6, and 7.
 - Complete verification, relevance decisions, state writes, stampers, suppression logging, and the internal report in this invocation.
@@ -34,7 +36,7 @@ references/state-management.md
 For discovery, start with the resume guard. This pipeline can be interrupted mid-run by a token-limit continuation. To resume from disk instead of reconstructing the working set from chat history, open (or start) the run's checkpoint store:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py begin
+python3 "${SKILL_MOUNT}check-cfps/scripts/run-state.py" begin
 ```
 
 - `{"resume": false}` — fresh run. Proceed from Step 2.
@@ -45,13 +47,13 @@ python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py begin
 **Scheduled override:** after `begin`, invalidate prior pipeline artifacts, ignore its saved `completed` list, and proceed from Step 2. Abort on a non-zero exit. Initialize this invocation's `research_warnings` and `policy_warnings` to empty arrays.
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py invalidate catalog fetch candidates verify working_set verify-evidence
+python3 "${SKILL_MOUNT}check-cfps/scripts/run-state.py" invalidate catalog fetch candidates verify working_set verify-evidence
 ```
 
 Stages, in pipeline order: `catalog` (saved by Step 2), `fetch` (Step 3), `candidates` (Steps 2–4 merge), `verify` (Step 5 driver), `working_set` (Steps 5–7, ready for Step 8). Persist the remaining stage artifacts as they are produced:
 
 ```bash
-echo '<artifact json>' | python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py save <stage>
+echo '<artifact json>' | python3 "${SKILL_MOUNT}check-cfps/scripts/run-state.py" save <stage>
 ```
 
 Resume is best-effort — stages are idempotent and Step 5 re-verifies the full cohort, so a fresh run is always safe; the store only avoids redoing expensive work. It is per-UTC-day (a continuation on a later day resets). Stage shapes, lifecycle, and the day-boundary reset: `references/run-state.md`.
@@ -59,7 +61,7 @@ Resume is best-effort — stages are idempotent and Step 5 re-verifies the full 
 ## Step 2 — Sessionize speaker API candidates
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/discover-open-cfps.py --save-catalog
+python3 "${SKILL_MOUNT}check-cfps/scripts/discover-open-cfps.py" --save-catalog
 ```
 
 Discovers new Sessionize open-CFP candidates deterministically (needs the host-injected `SESSIONIZE_SPEAKER_KEY`; reads `/workspace/group/cfp-state.json` to skip already-tracked slugs). Do NOT call the Sessionize API or parse its response inline — that is the script's job (jbaruch/nanoclaw-conferences#9). Parse stdout `{candidates, counts}` and carry `candidates` into the pool. Abort if the script exits non-zero (an outage must not read as "0 new CFPs"). The script checkpoints the full slug map for Step 5. The candidate shape and filter rules are the script's contract (`scripts/discover-open-cfps.py` docstring).
@@ -67,7 +69,7 @@ Discovers new Sessionize open-CFP candidates deterministically (needs the host-i
 ## Step 3 — Run fetch-and-filter script
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/check-cfps-fetch.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/check-cfps-fetch.py"
 ```
 
 Parse JSON output: `cfps`, `warnings`, `sources`, `feed_failure`, `checked_at`. **Checkpoint:** `save fetch` (the script's stdout) before merging. Then merge Sessionize candidates from Step 2, dedup by slug. Tier-1 auto-approve is NOT guaranteed on name collisions; where you must choose between equivalent rows, keep the one with more complete metadata. Surface `warnings` at the top of output, and any source whose `sources` entry reports malformed records — the status values and the counts behind them are the script's contract (`scripts/check-cfps-fetch.py` docstring). Abort if script fails.
@@ -91,7 +93,7 @@ Apply this check only to new web results and the interactive lead. Leave candida
 For a confirmed caller lead that passes the existing hard filters, pass `{evidence, pool}` as JSON on stdin, where `pool` is the merged pool without the lead and `evidence` contains the official `name`, `cfp_url`, `deadline` (YYYY-MM-DD), and any confirmed `city` or `conf_date`:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-cfp-lead.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/prepare-cfp-lead.py"
 ```
 
 Append only the helper's `candidate` result unchanged so Step 5 verifies it as Sessionize-sourced. Leave the pool and stored state unchanged on `duplicate`. On `rejected`, include the reason in the source note. Abort on non-zero exit before saving candidates. Keep the raw lead and hint out of checkpoints and CFP state.
@@ -107,7 +109,7 @@ In interactive mode, send one brief source note for any unconfirmed leads or cal
 **Pre-verify: name repair.** Before assembling the stored cohort, run the deterministic name backfill so no nameless record reaches Step 6 blind (a record without `name` is invisible to the priority matcher and the brief — jbaruch/nanoclaw-conferences#23):
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/backfill-name.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/backfill-name.py"
 ```
 
 It guarantees a usable `name` on every record it can, touching nothing else and never touching `user_actioned: true` entries (immutability per `references/contracts.md`); the derivation rules are the script's contract (`scripts/backfill-name.py` docstring). Surface a non-zero `unnamed_remaining` or `skipped_user_actioned` in the run report. Abort on non-zero exit (state file unreadable).
@@ -115,7 +117,7 @@ It guarantees a usable `name` on every record it can, touching nothing else and 
 **Pre-verify: deadline expiry.** Then run the deterministic expiry pass — the single writer of `status: "expired"` (jbaruch/nanoclaw-conferences#27):
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/expire-cfps.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/expire-cfps.py"
 ```
 
 It expires stale non-Sessionize `open`/`approved` rows whose deadline has passed, so they leave the verify cohort below instead of being re-blessed every run; eligibility, guards, and the revival path are the script's contract (`scripts/expire-cfps.py` docstring). Include a non-zero `expired` count in the run report. Abort on non-zero exit (state file unreadable).
@@ -133,7 +135,7 @@ One deterministic driver does prepare → catalog lookup with live detail fallba
 Pass the entries to verify on stdin as a JSON array — one object per new candidate (Steps 2–4) and per stored `open`/`approved` row — each `{id, cohort: "new"|"stored", cfp_url, source?, slug?, city?, conf_date?, deadline?}`:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/verify-sessionize.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/verify-sessionize.py"
 ```
 
 It uses the Step 2 catalog and requests live detail for absent, incomplete, or conflicting records (host-injected `SESSIONIZE_EVENT_API_KEY`). It writes the `verify-evidence.json` marker Step 8's stamp reads, emitting `{prep, results, decisions, summary, non_sessionize, evidence}` — the routing, verdict rules, and per-slug failure contract are the script's (`scripts/verify-sessionize.py` docstring). **Checkpoint:** `save verify` (this output). Send `non_sessionize` ids to the branch below. Apply each decision to the working set:
@@ -160,7 +162,7 @@ Exclude closed, dropped, unverifiable, or failed entries. Never use a URL from t
 ```bash
 snapshot=/workspace/group/state/social/x-conference-evidence.json
 if [ -f "$snapshot" ] && [ -r "$snapshot" ]; then
-  if leads=$(python3 /home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py \
+  if leads=$(python3 "${SKILL_MOUNT}check-cfps/scripts/prepare-x-evidence.py" \
       --official-urls "${official_cfp_urls[@]}" < "$snapshot"); then
     printf '%s\n' "$leads"
   fi
@@ -176,7 +178,7 @@ Continue to Step 6 whether or not X leads are available.
 **Geo gate — every source, before Tier 1:** pipe every candidate in the working set, as a JSON array of `{slug, country, location, city, is_online}`, to:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/geo-gate.py --policy /workspace/group/cfp-geo-policy.json
+python3 "${SKILL_MOUNT}check-cfps/scripts/geo-gate.py" --policy /workspace/group/cfp-geo-policy.json
 ```
 
 It returns a parallel array of `{slug, verdict, country, reason}`:
@@ -194,7 +196,7 @@ Country resolution and the verdict rules: `geo-gate.py` docstring. Preserve user
 
 **Tier 2 — Blocklist:** Check conference name (case-insensitive) against `_blocked_prefixes`. Match → `status: "dismissed"`, `bot_notes: "Auto-dismissed: blocked prefix '[prefix]'"`.
 
-**Tier 3 — Jev relevance gate:** read the procedure below, resolved from the installed `tessl__check-cfps` skill root as `references/jev-relevance.md`:
+**Tier 3 — Jev relevance gate:** read the procedure below, resolved from the installed `check-cfps` skill root as `references/jev-relevance.md`:
 
 ```text
 skills/check-cfps/references/jev-relevance.md
@@ -222,7 +224,7 @@ Tier 3 evaluates eligible rows on cache misses and reuses matching scores on cac
 Otherwise, pass every candidate now `open`/`approved` (JSON array of `{name, source, bot_notes}`) on stdin to the deterministic prefilter:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/match-priorities.py --priorities /workspace/group/cfp-priorities.json
+python3 "${SKILL_MOUNT}check-cfps/scripts/match-priorities.py" --priorities /workspace/group/cfp-priorities.json
 ```
 
 If the prefilter exits non-zero (malformed config → exit 1, malformed records → exit 2), surface its stderr diagnostic and skip priority tagging this run — leave existing `matched_interests` untouched (don't tag, don't clear). On success it returns a JSON array parallel to the input (each `{name, proposed_interests}`, same order — join back by position). Then arbitrate per candidate, reading each proposed interest's definition in `cfp-priorities.json`: drop a proposal the interest's `note` excludes or the description contradicts; add an interest the CFP clearly matches on content with no hit (e.g. "Confitura" → `java`). Record the result as `matched_interests` — no match → `[]`. Never set, change, or delete `matched_interests` on `user_actioned: true` entries. Prefilter matching rules: `match-priorities.py` docstring. `note` semantics, absent-vs-`[]`, brief partitioning: `references/state-management.md`.

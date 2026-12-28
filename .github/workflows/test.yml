@@ -13,6 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check proposed merge version
+        if: github.event_name == 'pull_request'
+        env:
+          BEFORE: HEAD^1
+          SOURCE_COMMIT: HEAD
+        run: python3 .github/scripts/release-intent.py
 
       - name: Install the coding-policy provider for fixture tests
         shell: bash
@@ -45,8 +53,8 @@ jobs:
       # boots fixtures.
       - name: Lint (ruff)
         run: |
-          python -m ruff check tests/ skills/
-          python -m ruff format --check tests/ skills/
+          python -m ruff check tests/ skills/ .github/scripts/
+          python -m ruff format --check tests/ skills/ .github/scripts/
 
       # Language diagnostics gate per `jbaruch/coding-policy:
       # language-diagnostics` — pyright must report zero findings. Runs after

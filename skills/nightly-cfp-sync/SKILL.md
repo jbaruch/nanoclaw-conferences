@@ -3,6 +3,10 @@ name: nightly-cfp-sync
 description: "Cadence wrapper that runs check-cfps on its own schedule: refresh open CFP data, apply Sessionize verification, update cfp-state.json, emit an observable-silence cursor marker. Triggers: 'cfp sync', 'sync cfps', 'nightly cfp sync', 'refresh cfps nightly'."
 cadence: "30 6 * * * (TZ=local)"
 # agentModel pin renewal (no scanner tracks model pins): revisit when a newer
+
+Use the directory containing the loaded `SKILL.md` to resolve the commands here and in its references. Set `SKILL_MOUNT` to the absolute parent directory of that skill directory, a trailing slash, and the active skill prefix (`acr__jbaruch__nanoclaw-conferences__` for ACR, `tessl__` for Tessl, or empty in a source checkout). Report a missing co-installed target.
+
+For each typed Skill call, substitute the registered name for the indicated skill from its provider: `check-cfps` from `jbaruch/nanoclaw-conferences`. Use the name listed by the running agent. Report an unavailable skill.
 # Sonnet tier ships (e.g. Sonnet 5); before bumping, revalidate with a one-shot
 # check-cfps run and confirm verify-sessionize.py fires end-to-end (see #50).
 agentModel: "claude-sonnet-5-5"
@@ -31,7 +35,7 @@ Hold this value as the run-start. Step 2 passes it to the cursor gate as `--sinc
 Then mark what the owner already submitted, so the brief stops listing it:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/mark-submitted.py
+python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/mark-submitted.py"
 ```
 
 The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
@@ -47,7 +51,7 @@ The entire batch is already committed, any remaining callbacks are skipped,
 and archive has yet to start. On retry, the planner recognizes those
 submissions and can archive their mail without replaying any of those pairs.
 
-`Skill(skill: "tessl__check-cfps", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
+`Skill(skill: "<registered check-cfps name>", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
 
@@ -68,7 +72,7 @@ On *technical* failure (the fetch script's `feed_failure` flag, or a required to
 Reachable only if Step 1 completed without a technical failure. Run the stamp script silently — its JSON stdout is internal bookkeeping; do NOT echo it or narrate "cursor stamped" / "run complete" to chat.
 
 ```bash
-python3 /home/node/.claude/skills/tessl__nightly-cfp-sync/scripts/stamp-cursor.py --since "<run-start captured in Step 1>"
+python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/stamp-cursor.py" --since "<run-start captured in Step 1>"
 ```
 
 The stamp is **evidence-gated** (jbaruch/nanoclaw-conferences#49): it advances the cursor only when this run's verification is evidenced on the heartbeat, making the "don't rest the cadence on an unverified pass" guard deterministic rather than dependent on the agent honoring Step 1's verify-skipped branch. Required input: `--since` is the run-start captured in Step 1. The gate predicate is the script's (see `scripts/stamp-cursor.py` docstring). On a clean stamp it atomic-writes `/workspace/group/state/nightly-cfp-sync-cursor.json` with `{"schema_version": 1, "last_run": "<now UTC ISO Z>"}` (the precheck reads `last_run` to gate the cadence).
