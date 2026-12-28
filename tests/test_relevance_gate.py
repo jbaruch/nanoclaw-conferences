@@ -17,13 +17,24 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/check-cfps/scripts"
 
 
+@pytest.fixture(scope="session")
+def provider_home():
+    installed = os.environ.get("CFP_JEV_TEST_HOME")
+    if not installed or not Path(installed).is_absolute():
+        pytest.fail("Set CFP_JEV_TEST_HOME to the absolute provider path in README.md")
+    home = Path(installed)
+    skill = home / ".codex/skills/acr__jbaruch__coding-policy__jev"
+    for name in ("jev-client.py", "jev-replay.py"):
+        if not (skill / name).is_file():
+            pytest.fail(f"Missing {skill / name}. Install the test provider as shown in README.md")
+    return home
+
+
 @pytest.fixture
-def gate(monkeypatch):
+def gate(monkeypatch, provider_home):
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-key")
     monkeypatch.delenv("JEV_CLIENT_PATH", raising=False)
-    provider_home = os.environ.get("CFP_JEV_TEST_HOME")
-    if provider_home:
-        monkeypatch.setattr(Path, "home", lambda: Path(provider_home))
+    monkeypatch.setattr(Path, "home", lambda: provider_home)
     monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location(
         "cfp_relevance_test", SCRIPTS / "relevance-gate.py"

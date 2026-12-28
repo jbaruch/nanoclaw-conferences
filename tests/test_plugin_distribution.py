@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from git_env import git_env
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -27,7 +29,7 @@ def test_publish_workflow_pin_has_renovate_tracking_ref():
     ), "The publish workflow SHA needs a branch/tag comment for Renovate renewal"
 
 
-def test_renovate_config_is_excluded_from_plugin():
+def test_renovate_config_is_excluded_from_plugin(tmp_path):
     # Evaluate .tesslignore's gitignore patterns, rather than checking literal text.
     result = subprocess.run(
         [
@@ -39,6 +41,7 @@ def test_renovate_config_is_excluded_from_plugin():
             "renovate.json",
         ],
         cwd=REPO_ROOT,
+        env=git_env(tmp_path),
         capture_output=True,
         text=True,
     )
