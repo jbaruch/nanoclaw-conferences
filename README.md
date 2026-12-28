@@ -170,6 +170,21 @@ defines the required settings and ecosystem coverage.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history.
 
+## Running tests
+
+The relevance tests use the real Jev client and replay tool with an offline transport.
+Install the same coding-policy release as CI in a separate directory once per test
+environment. From the repository root with ACR and the development requirements installed, run
+
+```sh
+export CFP_JEV_TEST_HOME="$(mktemp -d)"
+ACR_STATE_HOME="$CFP_JEV_TEST_HOME/state" acr install github:jbaruch/coding-policy@v0.10.96 \
+  --project "$CFP_JEV_TEST_HOME" --agent codex --freshness none --non-interactive
+python -m pytest
+```
+
+Reuse the absolute path in `CFP_JEV_TEST_HOME` for subsequent offline runs.
+
 ## Development dependencies
 
 `tessl.json` declares this repo's dev-time plugin dependencies.

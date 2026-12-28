@@ -4,7 +4,6 @@ import importlib.util
 import io
 import json
 import os
-import shutil
 import socket
 import stat
 import subprocess
@@ -19,14 +18,15 @@ SCRIPTS = ROOT / "skills/check-cfps/scripts"
 
 
 @pytest.fixture(scope="session")
-def provider_home(tmp_path_factory):
-    if installed := os.environ.get("CFP_JEV_TEST_HOME"):
-        return Path(installed)
-    # Keep local runs offline and independent of personal agent installations.
-    home = tmp_path_factory.mktemp("jev-home")
-    shutil.copytree(
-        ROOT / "tests/fixtures/jev", home / ".codex/skills/acr__jbaruch__coding-policy__jev"
-    )
+def provider_home():
+    installed = os.environ.get("CFP_JEV_TEST_HOME")
+    if not installed or not Path(installed).is_absolute():
+        pytest.fail("Set CFP_JEV_TEST_HOME to the absolute provider path in README.md")
+    home = Path(installed)
+    skill = home / ".codex/skills/acr__jbaruch__coding-policy__jev"
+    for name in ("jev-client.py", "jev-replay.py"):
+        if not (skill / name).is_file():
+            pytest.fail(f"Missing {skill / name}. Install the test provider as shown in README.md")
     return home
 
 
