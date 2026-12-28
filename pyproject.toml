@@ -3,6 +3,8 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]
+# CI compares these upstream fixture sources byte-for-byte with the installed provider.
+extend-exclude = ["tests/fixtures/jev"]
 # Cover both shipped Python (skills/) and test code (tests/) per
 # `jbaruch/coding-policy: code-formatting` — every Python file the
 # plugin actually ships goes through lint + format check, not just

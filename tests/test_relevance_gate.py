@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import socket
 import stat
 import subprocess
@@ -17,13 +18,23 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "skills/check-cfps/scripts"
 
 
+@pytest.fixture(scope="session")
+def provider_home(tmp_path_factory):
+    if installed := os.environ.get("CFP_JEV_TEST_HOME"):
+        return Path(installed)
+    # Keep local runs offline and independent of personal agent installations.
+    home = tmp_path_factory.mktemp("jev-home")
+    shutil.copytree(
+        ROOT / "tests/fixtures/jev", home / ".codex/skills/acr__jbaruch__coding-policy__jev"
+    )
+    return home
+
+
 @pytest.fixture
-def gate(monkeypatch):
+def gate(monkeypatch, provider_home):
     monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-key")
     monkeypatch.delenv("JEV_CLIENT_PATH", raising=False)
-    provider_home = os.environ.get("CFP_JEV_TEST_HOME")
-    if provider_home:
-        monkeypatch.setattr(Path, "home", lambda: Path(provider_home))
+    monkeypatch.setattr(Path, "home", lambda: provider_home)
     monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location(
         "cfp_relevance_test", SCRIPTS / "relevance-gate.py"

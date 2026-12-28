@@ -36,7 +36,10 @@ jobs:
           mkdir provider
           ./acr install github:jbaruch/coding-policy@v0.10.96 --project "$scratch/provider" \
             --agent codex --freshness none --non-interactive
-          test -f "$scratch/provider/.codex/skills/acr__jbaruch__coding-policy__jev/jev-client.py"
+          for file in jev-client.py jev-replay.py; do
+            cmp "$GITHUB_WORKSPACE/tests/fixtures/jev/$file" \
+              "$scratch/provider/.codex/skills/acr__jbaruch__coding-policy__jev/$file"
+          done
           echo "CFP_JEV_TEST_HOME=$scratch/provider" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v7

@@ -1,9 +1,10 @@
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from git_env import git_env
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/release-intent.py"
 
@@ -17,13 +18,7 @@ class ReleaseIntentTest(unittest.TestCase):
         self.tessl = self.repo / ".tessl-plugin/plugin.json"
         self.tessl.parent.mkdir()
         self.acr = self.repo / "agent-plugin.yaml"
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_AUTHOR_DATE="2025-01-01T00:00:00Z",
-            GIT_COMMITTER_DATE="2025-01-01T00:00:00Z",
-        )
+        self.env = git_env(self.repo)
         self.git("init", "-q")
         self.commit_versions("1.0.0", "1.0.0")
 
