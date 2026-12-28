@@ -1,7 +1,5 @@
 # jbaruch/nanoclaw-conferences
 
-[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fjbaruch%2Fnanoclaw-conferences)](https://tessl.io/registry/jbaruch/nanoclaw-conferences)
-
 Conference CFP discovery for NanoClaw. Finds open calls-for-papers relevant to the user across Java/AI/developer conferences, ranks them by relevance, and maintains persistent per-CFP state (sent / dismissed / remind) across sessions so the same conference is never surfaced twice.
 
 Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` mechanism.
@@ -18,6 +16,13 @@ Per-chat overlay tile. Install via NanoClaw's `containerConfig.additionalTiles` 
 The format-independent submissions ledger records evidenced per-event/talk facts, retains unknown coverage and answers inclusive date-overlap queries. Bounded Sessionize rendered-node and maintained Gmail adapters retain actual source identities, unknown formats and incomplete coverage; no exhaustive collection or native acceptance is claimed.
 
 ## Installation
+
+```sh
+acr install github:jbaruch/nanoclaw-conferences
+acr realize
+```
+
+If your deployment cannot consume ACR yet, use the legacy Tessl fallback below. Ask the operator to migrate the deployment to ACR when supported.
 
 ```
 tessl install jbaruch/nanoclaw-conferences
@@ -100,6 +105,10 @@ The `nightly-cfp-sync` cadence wrapper carries its own scripts:
 
 - `scripts/precheck-nightly-cfp-sync.py` — fire-time precheck that gates wake-ups by the cadence cursor
 - `scripts/stamp-cursor.py` — advances the `nightly-cfp-sync-cursor.json` success cursor, gated on this run's verification heartbeat (`--since` run-start input; predicate in the script); refuses (exit 3) on a run that skipped verification so the cadence retries instead of resting on an unverified pass
+
+## Publishing
+
+Increase the version in both `.tessl-plugin/plugin.json` and `agent-plugin.yaml` and add the PR title to `CHANGELOG.md`. On merge, Tessl and ACR publish independently from the same commit. Only a change confined to `.github/pull_request_template.md` may keep the current version. The PR check compares the proposed merge with its base.
 
 ## Dependency updates
 

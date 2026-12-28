@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 4, 18, tzinfo=UTC)
 COMMAND = (sys.executable, str(SCRIPT), "--now", NOW.strftime("%Y-%m-%dT%H:%M:%SZ"))
 SKILL = SCRIPT.parent.parent / "SKILL.md"
 SNAPSHOT_PATH = "/workspace/group/state/social/x-conference-evidence.json"
-RECEIVER_MOUNT = "/home/node/.claude/skills/tessl__check-cfps/scripts/prepare-x-evidence.py"
+RECEIVER_MOUNT = '"${SKILL_MOUNT}check-cfps/scripts/prepare-x-evidence.py"'
 
 
 def pointer(post_id="101", **overrides):

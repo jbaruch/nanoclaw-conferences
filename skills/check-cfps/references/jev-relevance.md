@@ -3,7 +3,7 @@
 After the geo gate and Tiers 1–2, pipe the remaining candidate objects to:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/relevance-gate.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/relevance-gate.py"
 ```
 
 Each object needs `slug`. Include available `name`, `description`, `tags`, `conf_date`, `deadline`,
@@ -51,7 +51,7 @@ result artifact with the evaluated model and metadata projection. Summarize
 it through the co-shipped evaluator:
 
 ```bash
-python3 /home/node/.claude/skills/tessl__check-cfps/scripts/summarize-calibration.py
+python3 "${SKILL_MOUNT}check-cfps/scripts/summarize-calibration.py"
 ```
 
 Supply a stdin JSON object with `labels` (the labelling artifact's `items`

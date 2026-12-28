@@ -8,7 +8,7 @@ Per `coding-policy: stateful-artifacts`: every stateful artifact ships a schema 
 
 ## Owner
 
-`tessl__nightly-cfp-sync` (this skill). The cursor is written exclusively by `scripts/stamp-cursor.py`. No other skill writes it.
+`nightly-cfp-sync` (this skill). The cursor is written exclusively by `scripts/stamp-cursor.py`. No other skill writes it.
 
 This cursor gates only the wrapper's wake cadence. It is distinct from `cfp-state.json`, which the inner `check-cfps` skill owns and stamps with its own `schema_version`; this wrapper never writes `cfp-state.json`.
 

@@ -1,0 +1,15 @@
+schemaVersion: 1
+name: jbaruch/nanoclaw-conferences
+version: 0.2.34
+description: Finds open Java, AI and developer conference CFPs with source-aware Sessionize verification and persistent follow-up state.
+source:
+  repository: https://github.com/jbaruch/nanoclaw-conferences
+  tesslIdentity: jbaruch/nanoclaw-conferences
+artifacts:
+  skills:
+    - id: check-cfps
+      path: skills/check-cfps
+    - id: conference-followups
+      path: skills/conference-followups
+    - id: nightly-cfp-sync
+      path: skills/nightly-cfp-sync

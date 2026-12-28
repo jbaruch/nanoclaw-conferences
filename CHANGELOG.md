@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.34 — 2026-12-28
+
+- ci(publish): publish Conferences to ACR alongside Tessl (#156)
+
 ## 0.2.33 — 2026-12-21
 
 - fix(check-cfps): reuse catalog facts and relevance scores (#155)

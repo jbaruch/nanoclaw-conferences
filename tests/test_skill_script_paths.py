@@ -1,9 +1,6 @@
-"""Every script command path in this plugin's skills resolves to a co-shipped
-script.
-
-NanoClaw mounts each skill at `/home/node/.claude/skills/tessl__<skill>/`;
-a command block naming `.../tessl__<skill>/scripts/<file>` must point at
-`skills/<skill>/scripts/<file>` here, for a skill this plugin ships.
+"""Each `${SKILL_MOUNT}<skill>/scripts/<file>` command must resolve to
+`skills/<skill>/scripts/<file>` in a declared skill. The mount includes
+the parent directory and the active provider prefix.
 """
 
 from __future__ import annotations
@@ -15,15 +12,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MOUNT = re.compile(r"/home/node/\.claude/skills/([^\s`'\")/]+)(/[^\s`'\")]*)?")
+MOUNT = re.compile(r"\$\{SKILL_MOUNT\}([^\s`'\")/]+)(/[^\s`'\")]*)?")
 COMMAND = re.compile(
-    r"^tessl__(?P<skill>[a-z0-9-]+)/(?P<kind>scripts|references)/(?P<file>[A-Za-z0-9._-]+)$"
+    r"^(?P<skill>[a-z0-9-]+)/(?P<kind>scripts|references)/(?P<file>[A-Za-z0-9._-]+)$"
 )
 INTERPRETERS = frozenset({"python", "python3", "bash", "sh", "node"})
 SCRIPT_SUFFIXES = (".py", ".sh", ".mjs", ".js")
 FENCE = re.compile(r"^\s*```")
 INLINE = re.compile(r"`([^`\n]+)`")
-DECLARED = re.compile(r"^/home/node/\.claude/skills/tessl__[a-z0-9-]+/scripts/[A-Za-z0-9._-]+$")
+DECLARED = re.compile(r"^\$\{SKILL_MOUNT\}[a-z0-9-]+/scripts/[A-Za-z0-9._-]+$")
 
 
 def _authored_scope() -> list[Path]:
@@ -126,7 +123,7 @@ def test_every_script_invocation_uses_the_declared_mount_root():
     for source, script in _invocations():
         assert DECLARED.match(script), (
             f"{source.relative_to(REPO_ROOT)}: `{script}` is not "
-            "/home/node/.claude/skills/tessl__<skill>/scripts/<file>"
+            "${SKILL_MOUNT}<skill>/scripts/<file>"
         )
 
 
@@ -151,9 +148,9 @@ def test_the_invocation_check_rejects_other_roots():
 
 def test_the_invocation_check_accepts_the_declared_root_however_quoted():
     for line in (
-        "python3 /home/node/.claude/skills/tessl__check-cfps/scripts/run-state.py sweep",
-        'python3 -I "/home/node/.claude/skills/tessl__check-cfps/scripts/geo-gate.py"',
-        "echo '[]' | python3 '/home/node/.claude/skills/tessl__check-cfps/scripts/geo-gate.py'",
+        "python3 ${SKILL_MOUNT}check-cfps/scripts/run-state.py sweep",
+        'python3 -I "${SKILL_MOUNT}check-cfps/scripts/geo-gate.py"',
+        "echo '[]' | python3 '${SKILL_MOUNT}check-cfps/scripts/geo-gate.py'",
     ):
         scripts = list(_invoked(line))
         assert scripts and all(DECLARED.match(s) for s in scripts), line

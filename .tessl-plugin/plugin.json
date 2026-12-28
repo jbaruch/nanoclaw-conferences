@@ -1,7 +1,7 @@
 {
   "name": "jbaruch/nanoclaw-conferences",
-  "version": "0.2.33",
-  "description": "Finds open conference CFPs relevant to the user across Java/AI/developer conferences, with persistent sent/dismissed/remind state and source-aware Sessionize verification. NanoClaw per-chat overlay, loaded via containerConfig.additionalTiles.",
+  "version": "0.2.34",
+  "description": "Finds open Java, AI and developer conference CFPs with source-aware Sessionize verification and persistent follow-up state.",
   "private": false,
   "skills": [
     "skills/check-cfps",

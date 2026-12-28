@@ -411,3 +411,11 @@ def test_an_approved_or_auto_dismissed_cfp_flips_to_sent(owner):
     assert owner.run(api, TODAY)["marked"] == ["approved-conf", "devopsdays-zurich-2027"]
     assert saved(owner, "devopsdays-zurich-2027")["status"] == "sent"
     assert saved(owner, "approved-conf")["status"] == "sent"
+
+
+def test_acr_writer_uses_its_own_package_sibling(owner, tmp_path, monkeypatch):
+    prefix = "acr__jbaruch__nanoclaw-conferences__"
+    caller = tmp_path / (prefix + "nightly-cfp-sync") / "scripts/mark-submitted.py"
+    monkeypatch.setattr(owner, "__file__", str(caller))
+    expected = tmp_path / (prefix + "check-cfps") / "scripts/commit-state.py"
+    assert owner._commit_script() == expected
