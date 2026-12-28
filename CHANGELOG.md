@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.34 — 2026-12-28
+
+- Publish the same committed version to Tessl and ACR independently.
+
 ## 0.2.33 — 2026-12-21
 
 - fix(check-cfps): reuse catalog facts and relevance scores (#155)
