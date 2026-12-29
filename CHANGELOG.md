@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.37 — 2026-12-29
+
+- test(ci): audit CFP tests and run them in parallel
+
 ## 0.2.36 — 2026-12-29
 
 - fix(skills): retain CFP warnings and guard the nightly cursor

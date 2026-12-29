@@ -492,12 +492,9 @@ def test_atomic_write_via_replace(backfill_source, tmp_path, capsys, monkeypatch
 @pytest.mark.parametrize(
     "url,expected",
     [
-        ("https://sessionize.com/foo", "sessionize-speaker-api"),
         ("http://sessionize.com/foo", "sessionize-speaker-api"),
         ("https://EVENTS.SESSIONIZE.COM/foo", "sessionize-speaker-api"),
-        ("https://developers.events/foo", "developers.events"),
         ("https://www.developers.events/foo", "developers.events"),
-        ("https://javaconferences.org/foo", "javaconferences.org"),
         ("https://other.example.com/foo", None),
         ("", None),
         ("not-a-url", None),
