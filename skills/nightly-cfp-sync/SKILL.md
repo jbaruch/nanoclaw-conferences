@@ -34,23 +34,29 @@ Then mark what the owner already submitted, so the brief stops listing it:
 python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/mark-submitted.py"
 ```
 
-The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, count it as `surfaced` for Step 3 and continue.
+The script's docstring owns its output. On failure, send one sanitized diagnostic with a request to check mailbox access. On success, report unmatched senders only when present. Count either notice as `surfaced` for Step 3. Proceed immediately to the scheduled call.
 
 `Skill(skill: "<registered check-cfps name>", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
 
-On abort the inner skill returns `feed_failure: true` separately. First require a JSON `<internal>` report with a nonnegative integer `existing_verify_failed` and a recognized `verification` value. If the report is missing or malformed, a required tool is denied, the invocation fails or the caller receives `feed_failure: true`, notify Baruch via `mcp__nanoclaw__send_message`, leave the cursor untouched, emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` as the final turn and stop.
+Keep the list private. Pass only Step 8’s JSON or the feed abort on stdin as data. Read `verdict` and `notices` from stdout JSON.
 
-Consume the formatted CFP list internally — do not forward it to Baruch. The skill emits a machine-readable `<internal>` block at the end with `{checked_at, new_candidates_added, existing_verified, existing_verify_failed, verification, research_warnings, policy_warnings}`. Parse that JSON. If `existing_verify_failed > 0`, forward a short notice via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: <N> stored CFPs failed Sessionize verification this run; bot_notes prefixed with ⚠️ STALE DATA. Will retry next cycle."`). That notice drives the `surfaced` word in Step 3.
+```bash
+python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/check-report.py"
+```
 
-Also read `research_warnings` from that report, defaulting to an empty array when absent. If non-empty, send one short notice via `mcp__nanoclaw__send_message` naming the affected CFPs and the missing topic evidence. State that new uncertain candidates were not saved and existing decisions were preserved. This notice also selects `surfaced` in Step 3.
+On invocation failure, required tool denial, missing or unusable output, validator error or verdict `failed`, use `mcp__nanoclaw__send_message` to tell Baruch the sanitized cause and how to retry the scheduled sync. Keep the cursor, emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` and stop here.
 
-Read `policy_warnings` the same way. If non-empty, send one short notice naming each operator policy file that could not be used and its diagnostic, and say the run went on without that filter. This notice also selects `surfaced` in Step 3.
+Send one short message per key in `notices` via `mcp__nanoclaw__send_message`. Each selects `surfaced` in Step 3:
 
-Read `ambiguous_urls` from the report, defaulting to an empty object. If present and non-empty, send one short manual-review notice listing each normalized CFP URL and its matching editions once. These editions were excluded from schema stamping. This notice selects `surfaced` in Step 3. Continue to the verification and cursor checks.
+- `source_warnings` — name affected feeds and statuses even on empty runs.
+- `existing_verify_failed` — give the stale count and next-cycle retry.
+- `research_warnings` — name CFPs missing topic evidence. New uncertain candidates stayed unsaved and existing decisions stand.
+- `policy_warnings` — name each unavailable policy file, sanitized diagnostic and omitted filter.
+- `ambiguous_urls` — list URLs with their edition slugs for manual review. Schema stamping excluded those editions.
 
-`verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed to Step 2. `"skipped"` means the freshness heartbeat did NOT advance (the verify driver was skipped or Sessionize was fully unreachable), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not run this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
+If notice delivery fails, keep the cursor, report the delivery error with a request to check messaging access and finish with the inner-skill failure marker above. On verdict `ready`, proceed immediately to Step 2 after sending any notices. On `skipped`, notify Baruch via `mcp__nanoclaw__send_message` that verification will retry next cycle. Keep the cursor, emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` and finish here.
 
 ## Step 2 — Advance the success cursor
 

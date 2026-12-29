@@ -66,11 +66,11 @@ Discovers new Sessionize open-CFP candidates deterministically (needs the host-i
 python3 "${SKILL_MOUNT}check-cfps/scripts/check-cfps-fetch.py"
 ```
 
-Parse JSON output: `cfps`, `warnings`, `sources`, `feed_failure`, `checked_at`. **Checkpoint:** `save fetch` (the script's stdout) before merging. Then merge Sessionize candidates from Step 2, dedup by slug. Tier-1 auto-approve is NOT guaranteed on name collisions; where you must choose between equivalent rows, keep the one with more complete metadata. Surface `warnings` at the top of output, and any source whose `sources` entry reports malformed records — the status values and the counts behind them are the script's contract (`scripts/check-cfps-fetch.py` docstring). Abort if script fails.
+Parse JSON output: `cfps`, `warnings`, `sources`, `feed_failure`, `checked_at`. **Checkpoint:** `save fetch` (the script's stdout) before merging. Then merge Sessionize candidates from Step 2, dedup by slug. Tier-1 auto-approve is NOT guaranteed on name collisions; where you must choose between equivalent rows, keep the one with more complete metadata. In interactive mode include `warnings` and source diagnostics once in Step 10 — the status values and the counts behind them are the script's contract (`scripts/check-cfps-fetch.py` docstring). On failure, report the sanitized diagnostic, check feed access and stop.
 
 ## Step 4 — Web search for gaps and optional local leads
 
-**Scheduled:** ignore caller leads. Use the candidate pool from Steps 2–3 without web gap search. Continue to the checkpoint below, including when a fetch warning suggests web fallback. If Step 3's `feed_failure` is `true`, return `feed_failure: true` to the caller as a technical failure and finish here without a Step 8 report — that flag is the branch point, not the warning text; a valid empty feed and a partially usable one are both `false`.
+**Scheduled:** On `feed_failure: true`, return `{"feed_failure": true}` to the caller and finish here before Step 8. Otherwise ignore caller leads, keep the Steps 2–3 pool and proceed directly to the checkpoint below without web research, even on fallback warnings.
 
 **Interactive:** read `/workspace/trusted/user_professional.md` for Baruch's current speaking topics. Construct 2–3 web search queries from his actual topics combined with CFP discovery terms.
 
@@ -249,11 +249,11 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 
 ```
 <internal>
-{"checked_at": "<ISO>", "new_candidates_added": N, "existing_verified": N, "existing_verify_failed": N, "verification": "live"|"none-required"|"skipped", "research_warnings": ["<candidate name: missing topic evidence>"], "policy_warnings": ["<operator policy file that could not be used: diagnostic>"]}
+{"checked_at": "<ISO>", "new_candidates_added": N, "existing_verified": N, "existing_verify_failed": N, "verification": "live"|"none-required"|"skipped", "sources": {"<feed>": {"status": "<status>", "...": "..."}}, "research_warnings": ["<candidate name: missing topic evidence>"], "policy_warnings": ["<operator policy file that could not be used: diagnostic>"]}
 </internal>
 ```
 
-`research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Both are run-report fields, never persisted CFP fields. Surface non-empty warnings in the output; the scheduled caller consumes them as specified in its own skill.
+Copy the entire Step 3 `sources` map verbatim even on empty runs. `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Keep diagnostics in the run report and out of CFP state. Deliver interactive warnings in Step 10.
 
 Include the combined `ambiguous_urls` mapping from the write procedure in this report when it is non-empty. Each normalized URL and its matching edition slugs need manual review. In interactive mode, surface each group once in the output. In scheduled mode, the caller uses the report to send the notice.
 
@@ -290,9 +290,11 @@ Optional X leads may add a separate advisory note to an already selected CFP onl
 
 ## Step 10 — Output
 
-Return the formatted list if present. In interactive mode send all required warnings even without a list. If both are empty, finish silently. Scheduled runs leave delivery to the caller. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown.
+Scheduled runs finish here with the Step 8 report already emitted. In interactive mode omit dismissed and conflict CFPs. Include any source outages and required warnings even without a list.
 
 If `existing_verify_failed > 0`, append a short user-visible warning naming the count and the resulting `⚠️ STALE DATA` entries.
+
+Send the list and warnings together. Finish here, silently if both are empty.
 
 ## State Management
 
