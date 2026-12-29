@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.38 — 2026-12-29
+
+- chore(deps): update non-major dependencies (#147)
+
 ## 0.2.37 — 2026-12-29
 
 - test(ci): audit CFP tests and run them in parallel
