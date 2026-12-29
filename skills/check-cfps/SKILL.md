@@ -249,11 +249,11 @@ After writing cfp-state.json, emit the run's verification report inside an `<int
 
 ```
 <internal>
-{"checked_at": "<ISO>", "new_candidates_added": N, "existing_verified": N, "existing_verify_failed": N, "verification": "live"|"none-required"|"skipped", "sources": {"<feed>": {"status": "<status>", "...": "..."}}, "research_warnings": ["<candidate name: missing topic evidence>"], "policy_warnings": ["<operator policy file that could not be used: diagnostic>"]}
+{"checked_at": "<ISO>", "new_candidates_added": N, "existing_verified": N, "existing_verify_failed": N, "verification": "live"|"none-required"|"skipped", "sources": {"<feed>": {"status": "<status>", "...": "..."}}, "fetch_warnings": [], "research_warnings": ["<candidate name: missing topic evidence>"], "policy_warnings": ["<operator policy file that could not be used: diagnostic>"]}
 </internal>
 ```
 
-Copy the entire Step 3 `sources` map verbatim even on empty runs. `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Keep diagnostics in the run report and out of CFP state. Deliver interactive warnings in Step 10.
+Copy Step 3’s complete `sources` and `warnings` verbatim into `sources` and `fetch_warnings`, even on empty runs. `research_warnings` is empty when no candidate lacks topic evidence. `policy_warnings` is empty when every operator policy file loaded. Keep diagnostics in the run report and out of CFP state. Deliver interactive warnings in Step 10.
 
 Include the combined `ambiguous_urls` mapping from the write procedure in this report when it is non-empty. Each normalized URL and its matching edition slugs need manual review. In interactive mode, surface each group once in the output. In scheduled mode, the caller uses the report to send the notice.
 

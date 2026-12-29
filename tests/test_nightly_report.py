@@ -9,6 +9,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/nightly-cfp-sync/scripts/check-report.py"
 REPORT = {
+    "fetch_warnings": [],
     "existing_verify_failed": 0,
     "verification": "live",
     "sources": {"developers.events": {"status": "ok"}, "javaconferences.org": {"status": "empty"}},
@@ -23,19 +24,17 @@ def run_report(raw):
     "raw",
     [
         "{",
-        json.dumps({**REPORT, "sources": {"developers.events": {"status": "unknown"}}}),
-        json.dumps({**REPORT, "sources": {"developers.events": {"status": "unreachable"}}}),
+        json.dumps({**REPORT, "sources": {"javaconferences.org": {"status": "empty"}}}),
+        json.dumps({**REPORT, "fetch_warnings": None}),
+        json.dumps(
+            {**REPORT, "sources": {**REPORT["sources"], "developers.events": {"status": "unknown"}}}
+        ),
+        json.dumps(
+            {**REPORT, "sources": dict.fromkeys(REPORT["sources"], {"status": "unreachable"})}
+        ),
         "[]",
         json.dumps({**REPORT, "feed_failure": "true"}),
-        json.dumps(
-            {
-                "verification": "live",
-                "sources": {
-                    "developers.events": {"status": "ok"},
-                    "javaconferences.org": {"status": "empty"},
-                },
-            }
-        ),
+        json.dumps({k: v for k, v in REPORT.items() if k != "existing_verify_failed"}),
         json.dumps({**REPORT, "existing_verify_failed": -1}),
         json.dumps({**REPORT, "existing_verify_failed": True}),
         json.dumps({**REPORT, "verification": "unknown"}),
@@ -80,6 +79,18 @@ def test_skipped_verification_holds_cursor_but_keeps_notices():
     result = run_report(json.dumps({**REPORT, **notices, "verification": "skipped"}))
     assert result.returncode == 0
     assert json.loads(result.stdout) == {"verdict": "skipped", "notices": notices}
+
+
+def test_healthy_feeds_preserve_travel_and_policy_warnings():
+    travel = "travel-schedule.json not found — skipping travel conflict check"
+    policy = "policy file unavailable"
+    report = {**REPORT, "fetch_warnings": [travel], "policy_warnings": [policy]}
+    result = run_report(json.dumps(report))
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "verdict": "ready",
+        "notices": {"policy_warnings": [policy, travel]},
+    }
 
 
 def test_clean_run_has_no_notices():

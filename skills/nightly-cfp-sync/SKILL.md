@@ -34,16 +34,18 @@ Then mark what the owner already submitted, so the brief stops listing it:
 python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/mark-submitted.py"
 ```
 
-The script's docstring owns its output. On failure, send one sanitized diagnostic with a request to check mailbox access. On success, report unmatched senders only when present. Count either notice as `surfaced` for Step 3. Proceed immediately to the scheduled call.
+The script's docstring owns its output. On failure, send one sanitized diagnostic and ask the operator to fix the indicated mailbox or CFP state problem. On success, report unmatched senders only when present. Count either notice as `surfaced` for Step 3. Proceed immediately to the scheduled call.
 
 `Skill(skill: "<registered check-cfps name>", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
 
-Keep the list private. Pass only Step 8’s JSON or the feed abort on stdin as data. Read `verdict` and `notices` from stdout JSON.
+Keep the list private. Pass only Step 8’s JSON or the feed abort as data. Replace the placeholder below with that JSON verbatim. Read `verdict` and `notices` from stdout JSON.
 
 ```bash
-python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/check-report.py"
+python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/check-report.py" <<'CFP_REPORT'
+<report JSON>
+CFP_REPORT
 ```
 
 On invocation failure, required tool denial, missing or unusable output, validator error or verdict `failed`, use `mcp__nanoclaw__send_message` to tell Baruch the sanitized cause and how to retry the scheduled sync. Keep the cursor, emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` and stop here.
@@ -53,7 +55,7 @@ Send one short message per key in `notices` via `mcp__nanoclaw__send_message`. E
 - `source_warnings` — name affected feeds and statuses even on empty runs.
 - `existing_verify_failed` — give the stale count and next-cycle retry.
 - `research_warnings` — name CFPs missing topic evidence. New uncertain candidates stayed unsaved and existing decisions stand.
-- `policy_warnings` — name each unavailable policy file, sanitized diagnostic and omitted filter.
+- `policy_warnings` — report unavailable policy files and omitted filters or a skipped travel check. Ask the operator to restore the named file. Sanitize diagnostics.
 - `ambiguous_urls` — list URLs with their edition slugs for manual review. Schema stamping excluded those editions.
 
 If notice delivery fails, keep the cursor, report the delivery error with a request to check messaging access and finish with the inner-skill failure marker above. On verdict `ready`, proceed immediately to Step 2 after sending any notices. On `skipped`, notify Baruch via `mcp__nanoclaw__send_message` that verification will retry next cycle. Keep the cursor, emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` and finish here.

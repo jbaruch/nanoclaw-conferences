@@ -24,14 +24,15 @@ def check(report: object) -> dict:
         raise ValueError("unknown verification")
     notices = {}
     sources = report.get("sources")
-    if not isinstance(sources, dict) or not sources:
-        raise ValueError("missing feed health")
+    if not isinstance(sources, dict) or set(sources) != {
+        "developers.events",
+        "javaconferences.org",
+    }:
+        raise ValueError("expected both feeds from check-cfps-fetch.py")
     warnings = []
     failures = 0
     for name, health in sources.items():
         status = health.get("status") if isinstance(health, dict) else None
-        if not name:
-            raise ValueError("missing feed name")
         if status in ("ok", "empty", "filtered"):
             continue
         if status in ("unreachable", "malformed_feed", "all_malformed"):
@@ -45,13 +46,18 @@ def check(report: object) -> dict:
         notices["source_warnings"] = warnings
     if count:
         notices["existing_verify_failed"] = count
-    for field in ("research_warnings", "policy_warnings"):
-        items = report.get(field, [])
+    for field in ("research_warnings", "policy_warnings", "fetch_warnings"):
+        items = report.get(field) if field == "fetch_warnings" else report.get(field, [])
         if not isinstance(items, list) or not all(
             isinstance(item, str) and item.strip() for item in items
         ):
             raise ValueError(f"invalid {field}")
-        if items:
+        if field == "fetch_warnings":
+            # Feed health is already covered by source_warnings.
+            travel = [item for item in items if "travel-schedule.json" in item]
+            if travel:
+                notices.setdefault("policy_warnings", []).extend(travel)
+        elif items:
             notices[field] = items
     groups = report.get("ambiguous_urls", {})
     if not isinstance(groups, dict) or not all(
