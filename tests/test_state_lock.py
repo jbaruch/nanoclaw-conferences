@@ -18,8 +18,6 @@ same-process tests exercise the real contention path without
 subprocesses or sleeps.
 """
 
-import time
-
 import pytest
 
 
@@ -137,15 +135,14 @@ def test_flock_unsupported_raises_lock_error(state_lock, tmp_path, monkeypatch):
 
 
 def test_env_timeout_override_respected(state_lock, tmp_path, monkeypatch):
-    """timeout=None defers to CFP_STATE_LOCK_TIMEOUT. With the env set
-    to "0" a contended acquire fails fast instead of blocking for the
-    30s DEFAULT_TIMEOUT — the elapsed-time bound proves the env value
-    (not the default) drove the deadline."""
+    """A zero environment timeout refuses contention before the first retry."""
     monkeypatch.setenv("CFP_STATE_LOCK_TIMEOUT", "0")
     state_path = tmp_path / "cfp-state.json"
     with state_lock.locked(state_path, timeout=5.0):
-        start = time.monotonic()
+        monkeypatch.setattr(state_lock.time, "monotonic", lambda: 123.0)
+        monkeypatch.setattr(
+            state_lock.time, "sleep", lambda _: pytest.fail("unexpected lock retry")
+        )
         with pytest.raises(state_lock.LockTimeout):
             with state_lock.locked(state_path, timeout=None):
                 pass
-        assert time.monotonic() - start < state_lock.DEFAULT_TIMEOUT / 2

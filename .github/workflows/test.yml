@@ -5,8 +5,7 @@ permissions:
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 jobs:
   pytest:
@@ -62,4 +61,4 @@ jobs:
         run: python -m pyright
 
       - name: Pytest
-        run: python -m pytest
+        run: python -m pytest -n ${{ github.event.repository.private && 2 || 4 }}

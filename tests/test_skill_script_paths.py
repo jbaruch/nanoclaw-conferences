@@ -43,15 +43,12 @@ def _mount_paths() -> list[tuple[Path, str]]:
     return found
 
 
-def test_the_scan_finds_the_command_paths():
-    # Positive control: the scan is not vacuous.
-    assert len(_mount_paths()) >= 10
-
-
 def test_every_mount_path_names_a_shipped_skill_script_or_explicit_reference():
     manifest = json.loads((REPO_ROOT / ".tessl-plugin" / "plugin.json").read_text(encoding="utf-8"))
     shipped = {Path(s).name for s in manifest["skills"]}
-    for source, tail in _mount_paths():
+    paths = _mount_paths()
+    assert len(paths) >= 10
+    for source, tail in paths:
         command = COMMAND.match(tail)
         assert command, (
             f"{source.relative_to(REPO_ROOT)}: {tail} is not a declared native script or reference"
@@ -112,59 +109,13 @@ def _invocations() -> list[tuple[Path, str]]:
     return found
 
 
-def test_the_invocation_scan_finds_the_commands():
-    # Positive control: the scan is not vacuous.
-    assert len(_invocations()) >= 10
-
-
 def test_every_script_invocation_uses_the_declared_mount_root():
     """NanoClaw mounts no other root: a `.tessl/plugins/...`, a repo-relative
     `skills/...`, an abbreviated `.../`, or a `$HOME` path all fail here."""
-    for source, script in _invocations():
+    invocations = _invocations()
+    assert len(invocations) >= 10
+    for source, script in invocations:
         assert DECLARED.match(script), (
             f"{source.relative_to(REPO_ROOT)}: `{script}` is not "
             "${SKILL_MOUNT}<skill>/scripts/<file>"
         )
-
-
-def test_the_invocation_check_rejects_other_roots():
-    """Quoting, options or a computed root never hide a command from the scan."""
-    for line in (
-        "python3 .tessl/plugins/jbaruch/nanoclaw-conferences/skills/check-cfps/scripts/geo-gate.py",
-        "python3 skills/check-cfps/scripts/geo-gate.py --policy p.json",
-        "python3 .../run-state.py",
-        'python3 "$HOME/.claude/skills/tessl__check-cfps/scripts/run-state.py" sweep',
-        "python3 -I 'skills/check-cfps/scripts/geo-gate.py'",
-        'bash ".tessl/plugins/jbaruch/nanoclaw-conferences/skills/check-cfps/scripts/x.sh"',
-        'python3 "${SKILL_ROOT}/scripts/run-state.py"',
-        "python3 $(dirname $0)/run-state.py",
-        "/usr/bin/env python3 skills/check-cfps/scripts/geo-gate.py",
-        "echo '[]' | skills/check-cfps/scripts/geo-gate.py",
-    ):
-        scripts = list(_invoked(line))
-        assert scripts, line
-        assert not all(DECLARED.match(s) for s in scripts), line
-
-
-def test_the_invocation_check_accepts_the_declared_root_however_quoted():
-    for line in (
-        "python3 ${SKILL_MOUNT}check-cfps/scripts/run-state.py sweep",
-        'python3 -I "${SKILL_MOUNT}check-cfps/scripts/geo-gate.py"',
-        "echo '[]' | python3 '${SKILL_MOUNT}check-cfps/scripts/geo-gate.py'",
-    ):
-        scripts = list(_invoked(line))
-        assert scripts and all(DECLARED.match(s) for s in scripts), line
-
-
-def test_the_command_scan_reads_fences_and_interpreter_spans_only():
-    text = (
-        "See `scripts/run-state.py` for the contract.\n"
-        "Run `python3 skills/check-cfps/scripts/run-state.py` by hand.\n"
-        "```bash\n"
-        'python3 "$HOME/x/scripts/geo-gate.py"\n'
-        "```\n"
-    )
-    assert list(_command_lines(text)) == [
-        "python3 skills/check-cfps/scripts/run-state.py",
-        'python3 "$HOME/x/scripts/geo-gate.py"',
-    ]

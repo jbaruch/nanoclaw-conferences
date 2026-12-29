@@ -68,7 +68,8 @@ class ReleaseIntentTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_matching_bump_requests_release(self):
-        self.commit_versions("1.0.1", "1.0.1")
+        self.commit_versions("1.0.9", "1.0.9")
+        self.commit_versions("1.0.10", "1.0.10")
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.output.read_text(), "requested=true\n")

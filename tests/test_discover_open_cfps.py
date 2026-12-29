@@ -71,12 +71,12 @@ def _patch_fetch(monkeypatch, *, events=None, raise_exc=None, capture=None):
 # --- pure parse (build_candidates) ----------------------------------------
 
 
-def test_fixture_yields_expected_candidate_count(discover_open_cfps):
+def test_counts_distinguish_new_candidates_from_events_seen(discover_open_cfps):
     module, _state = discover_open_cfps
     events = [_event(f"conf-{i}-2026") for i in range(5)]
-    out = module.build_candidates(events, existing_slugs=set())
+    out = module.build_candidates(events + [_event("known-2026")], existing_slugs={"known-2026"})
     assert out["counts"]["candidates_new"] == 5
-    assert out["counts"]["events_seen"] == 5
+    assert out["counts"]["events_seen"] == 6
     assert len(out["candidates"]) == 5
 
 
