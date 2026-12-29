@@ -70,7 +70,7 @@ Parse JSON output: `cfps`, `warnings`, `sources`, `feed_failure`, `checked_at`. 
 
 ## Step 4 — Web search for gaps and optional local leads
 
-**Scheduled:** ignore caller leads. Use the candidate pool from Steps 2–3 without web gap search. Continue to the checkpoint below, including when a fetch warning suggests web fallback. If Step 3's `feed_failure` is `true`, report a technical failure and finish here — that flag is the branch point, not the warning text; a valid empty feed and a partially usable one are both `false`.
+**Scheduled:** ignore caller leads. Use the candidate pool from Steps 2–3 without web gap search. Continue to the checkpoint below, including when a fetch warning suggests web fallback. If Step 3's `feed_failure` is `true`, return `feed_failure: true` to the caller as a technical failure and finish here without a Step 8 report — that flag is the branch point, not the warning text; a valid empty feed and a partially usable one are both `false`.
 
 **Interactive:** read `/workspace/trusted/user_professional.md` for Baruch's current speaking topics. Construct 2–3 web search queries from his actual topics combined with CFP discovery terms.
 
@@ -284,13 +284,13 @@ Format:
   [bot_notes — one line]
 ```
 
-If no open/approved CFPs: return nothing (wrap in `<internal>`).
+If no CFP qualifies, omit the list and continue to Step 10. Keep the Step 8 report even on an empty run.
 
 Optional X leads may add a separate advisory note to an already selected CFP only if Step 5 freshly verified its Sessionize deadline and the pointer matches an official submission URL already observed independently for that exact edition (ignore only a trailing slash). Do not treat a normalized verifier URL or a stored URL of unknown provenance as independent evidence. If independent URL evidence is missing or attribution is ambiguous, omit the note without making another lookup. The note does not change eligibility, order, deadline, `Submit` URL, or `bot_notes`. Never show unmatched pointers as CFPs.
 
 ## Step 10 — Output
 
-Return the formatted, grouped list. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown.
+Return the formatted list if present. In interactive mode send all required warnings even without a list. If both are empty, finish silently. Scheduled runs leave delivery to the caller. Include a brief note if any data sources were unavailable. Dismissed and conflict CFPs are not shown.
 
 If `existing_verify_failed > 0`, append a short user-visible warning naming the count and the resulting `⚠️ STALE DATA` entries.
 

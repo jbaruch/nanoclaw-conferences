@@ -34,11 +34,13 @@ Then mark what the owner already submitted, so the brief stops listing it:
 python3 "${SKILL_MOUNT}nightly-cfp-sync/scripts/mark-submitted.py"
 ```
 
-The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, then continue.
+The script's docstring owns its output. On a nonzero exit or a nonempty `unmatched`, send one short notice with the stderr or the senders, count it as `surfaced` for Step 3 and continue.
 
 `Skill(skill: "<registered check-cfps name>", args: "scheduled")` — refresh open CFP data, apply Sessionize verification, update `cfp-state.json` using the inner skill's scheduled mode.
 
 Keep scheduled mode active through the entire inner invocation, including resume and fallback paths. Do not add web research before or after it. Complete Step 2's cursor write in this invocation; never defer it to a later turn.
+
+On abort the inner skill returns `feed_failure: true` separately. First require a JSON `<internal>` report with a nonnegative integer `existing_verify_failed` and a recognized `verification` value. If the report is missing or malformed, a required tool is denied, the invocation fails or the caller receives `feed_failure: true`, notify Baruch via `mcp__nanoclaw__send_message`, leave the cursor untouched, emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` as the final turn and stop.
 
 Consume the formatted CFP list internally — do not forward it to Baruch. The skill emits a machine-readable `<internal>` block at the end with `{checked_at, new_candidates_added, existing_verified, existing_verify_failed, verification, research_warnings, policy_warnings}`. Parse that JSON. If `existing_verify_failed > 0`, forward a short notice via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: <N> stored CFPs failed Sessionize verification this run; bot_notes prefixed with ⚠️ STALE DATA. Will retry next cycle."`). That notice drives the `surfaced` word in Step 3.
 
@@ -48,9 +50,7 @@ Read `policy_warnings` the same way. If non-empty, send one short notice naming 
 
 Read `ambiguous_urls` from the report, defaulting to an empty object. If present and non-empty, send one short manual-review notice listing each normalized CFP URL and its matching editions once. These editions were excluded from schema stamping. This notice selects `surfaced` in Step 3. Continue to the verification and cursor checks.
 
-`verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed normally. `"skipped"` means the freshness heartbeat did NOT advance (the verify driver was skipped or Sessionize was fully unreachable), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not run this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
-
-On *technical* failure (the fetch script's `feed_failure` flag, or a required tool denied), notify Baruch via `mcp__nanoclaw__send_message`, do NOT stamp the cursor — emit `<internal>nightly-cfp-sync exited: inner-skill-fail</internal>` as your final turn text and finish here. The next cadence fire retries.
+`verification` reports whether the run actually re-verified the Sessionize cohort (jbaruch/nanoclaw-conferences#8): `"live"` or `"none-required"` means it did (or had nothing to verify) — proceed to Step 2. `"skipped"` means the freshness heartbeat did NOT advance (the verify driver was skipped or Sessionize was fully unreachable), so the run is NOT a clean success: notify Baruch via `mcp__nanoclaw__send_message` (e.g. `"check-cfps: Sessionize verification did not run this cycle (heartbeat held); will retry next fire."`), do NOT stamp the cursor (so the next cadence fire retries sooner instead of resting a full cadence-cap window on an unverified run), emit `<internal>nightly-cfp-sync exited: verify-skipped</internal>` as your final turn text, and finish here.
 
 ## Step 2 — Advance the success cursor
 

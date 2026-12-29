@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.36 — 2026-12-29
+
+- fix(skills): retain CFP warnings and guard the nightly cursor
+
 ## 0.2.34 — 2026-12-28
 
 - ci(publish): publish Conferences to ACR alongside Tessl (#156)
