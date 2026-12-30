@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.41 — 2026-12-30
+
+- chore(deps): update jbaruch/coding-policy digest to 425b337
+
 ## 0.2.40 — 2026-12-30
 
 - ci: authenticate provider installs with the job token

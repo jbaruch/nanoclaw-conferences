@@ -48,7 +48,7 @@ jobs:
     permissions:
       id-token: write
       contents: write
-    uses: jbaruch/coding-policy/.github/workflows/publish-plugin.yml@82f84e16ffed444d026cc67e9c2ba3276e17da56 # main
+    uses: jbaruch/coding-policy/.github/workflows/publish-plugin.yml@425b337b14a040a05857edac95b4c1f908ccde98 # main
     secrets:
       TESSL_TOKEN: ${{ secrets.TESSL_TOKEN }}
     with:
@@ -90,7 +90,7 @@ jobs:
       - name: Publish immutable ACR release
         env:
           GH_TOKEN: ${{ github.token }}
-        uses: jbaruch/coding-policy/.github/actions/publish-acr@82f84e16ffed444d026cc67e9c2ba3276e17da56 # main
+        uses: jbaruch/coding-policy/.github/actions/publish-acr@425b337b14a040a05857edac95b4c1f908ccde98 # main
         with:
           bin-directory: ${{ runner.temp }}
           source-commit: ${{ github.sha }}
