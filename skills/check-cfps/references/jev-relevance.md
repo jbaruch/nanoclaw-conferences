@@ -29,9 +29,8 @@ neither pin, the gate searches the Jev Client Contract’s ACR adapter
 directories under the launcher’s home directory. A missing or unusable
 installation sends the candidate to Sonnet with a recorded reason.
 
-In NanoClaw, the standard client uses the OneCLI proxy and the gateway
-injects the vaulted key. For direct requests, supply the real key
-through the process environment. Do not put it in the host project `.env`.
+The launcher supplies the Jev gateway in `JEV_ENDPOINT`. If it is missing,
+the gate returns the candidate to Sonnet without sending the evidence.
 Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
 (docstring, `route` and named constants);
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
@@ -73,7 +72,7 @@ standing approval covering the question and model versions, score fields,
 thresholds, and action mapping. Review every flip and record the review in
 the PR. An incomplete replay blocks activation.
 
-Use coding-policy v0.10.96 or newer for `jev-replay.py` with long context
+Use coding-policy v0.10.150 or newer for `jev-replay.py` with long context
 and Noul-to-Choice comparison. Prepare separate version files for the fit
 and audience comparisons using the prior deployed questions and the
 revised definitions. Keep the old versions in standard context. For proposed versions using
@@ -84,7 +83,7 @@ fields. Each frozen JSON Lines case contains
 `{"id", "state"}` or `{"id", "old_state", "new_state"}` when evidence differs.
 Use the complete classifier state for each version.
 
-Run the provider's offline evaluation procedure with
+With the launcher’s gateway set in `JEV_ENDPOINT`, run the provider’s replay with
 `--old fit-old.json --new fit-new.json --cases cases.jsonl` for fit and
 `--old audience-old.json --new audience-new.json --cases cases.jsonl` for
 audience. Keep the reports with the frozen cases.

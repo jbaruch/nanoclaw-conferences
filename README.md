@@ -178,7 +178,7 @@ environment. From the repository root with ACR and the development requirements 
 
 ```sh
 export CFP_JEV_TEST_HOME="$(mktemp -d)"
-ACR_STATE_HOME="$CFP_JEV_TEST_HOME/state" acr install github:jbaruch/coding-policy@v0.10.96 \
+ACR_STATE_HOME="$CFP_JEV_TEST_HOME/state" acr install github:jbaruch/coding-policy@v0.10.150 \
   --project "$CFP_JEV_TEST_HOME" --agent codex --freshness none --non-interactive
 python -m pytest
 ```

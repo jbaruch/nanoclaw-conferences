@@ -33,7 +33,6 @@ import stat
 import subprocess
 import sys
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -112,19 +111,14 @@ def load_jev(pinned: Path | None = None):
 
 def ask_jev(state: dict, *, client_path: Path | None, transport) -> dict:
     """Send the approved v1 request through the installed client."""
-    key = os.environ.get("TYPESAFE_API_KEY", "")
-    if any(char.isspace() for char in key):
-        raise JevUnavailable("set TYPESAFE_API_KEY in the process environment")
-    request = {"state": state, "model": MODEL, "questions": QUESTIONS}
-    if key and key in json.dumps(request, ensure_ascii=False, allow_nan=False):
+    if not os.environ.get("JEV_ENDPOINT", "").strip():
+        raise JevUnavailable("Jev classifier unavailable: JEV_ENDPOINT is missing")
+    key = os.environ.get("TYPESAFE_API_KEY")
+    if key and key in json.dumps(state, ensure_ascii=False, allow_nan=False):
         raise JevUnavailable("remove the API credential from the classifier state")
     client = load_jev(client_path)
-    if not key:
-        endpoint = urllib.request.Request(client.ENDPOINT)
-        if not urllib.request.getproxies().get(endpoint.type) or urllib.request.proxy_bypass(
-            endpoint.host
-        ):
-            raise JevUnavailable("set TYPESAFE_API_KEY or configure OneCLI for the TypeSafe host")
+    if getattr(client, "ENDPOINT_ENV", None) != "JEV_ENDPOINT":
+        raise JevUnavailable("Installed Jev client lacks JEV_ENDPOINT support")
     try:
         return client.ask(
             state, QUESTIONS, model=MODEL, timeout=REQUEST_SECONDS, transport=transport

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.42 — 2026-12-30
+
+- Use the Jev gateway for CFP relevance and send unavailable classifications to Sonnet.
+
 ## 0.2.41 — 2026-12-30
 
 - chore(deps): update jbaruch/coding-policy digest to 425b337
