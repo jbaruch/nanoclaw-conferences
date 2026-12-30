@@ -174,7 +174,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 The relevance tests use the real Jev client and replay tool with an offline transport.
 Install the same coding-policy release as CI in a separate directory once per test
-environment. From the repository root with ACR and the development requirements installed, run
+environment. From the repository root with ACR v0.25.0 and the development requirements installed, run
 
 ```sh
 export CFP_JEV_TEST_HOME="$(mktemp -d)"

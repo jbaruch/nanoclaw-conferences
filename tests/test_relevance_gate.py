@@ -535,6 +535,14 @@ def test_gateway_receives_the_request_without_a_key(gate, monkeypatch):
     assert result["verdict"] == "open"
 
 
+def test_older_client_routes_to_sonnet_without_receiving_evidence(gate, tmp_path):
+    client = tmp_path / "legacy.py"
+    client.write_text("def ask(*args, **kwargs): raise AssertionError('unexpected request')\n")
+    result = gate.score({"slug": "edition"}, "profile", "criteria", client_path=client)
+    assert result["verdict"] == "model"
+    assert "lacks JEV_ENDPOINT support" in result["reason"]
+
+
 def test_missing_endpoint_with_legacy_credentials_routes_to_sonnet(gate, monkeypatch):
     monkeypatch.delenv("JEV_ENDPOINT")
     monkeypatch.setenv("TYPESAFE_API_KEY", "unused-key")
