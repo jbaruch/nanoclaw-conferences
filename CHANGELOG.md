@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.40 — 2026-12-30
+
+- ci: authenticate provider installs with the job token
+
 ## 0.2.39 — 2026-12-30
 
 - ci(publish): gate publication on ACR skill lint

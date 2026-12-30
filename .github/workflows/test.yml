@@ -32,6 +32,8 @@ jobs:
           "$RUNNER_TEMP/acr" lint --root .
 
       - name: Install the coding-policy provider for fixture tests
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           scratch=$(mktemp -d "$RUNNER_TEMP/cfp-jev.XXXXXX")
