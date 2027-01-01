@@ -29,9 +29,16 @@ neither pin, the gate searches the Jev Client Contract’s ACR adapter
 directories under the launcher’s home directory. A missing or unusable
 installation sends the candidate to Sonnet with a recorded reason.
 
-In NanoClaw, the standard client uses the OneCLI proxy and the gateway
-injects the vaulted key. For direct requests, supply the real key
-through the process environment. Do not put it in the host project `.env`.
+The launcher supplies the Jev gateway in `JEV_ENDPOINT`. If it is missing,
+the gate returns the candidate to Sonnet without sending the evidence.
+Before merging the alias cutover, the foreman must confirm the worker endpoint
+targets the deployed gateway from nanoclaw#2174. Its
+[runbook](https://github.com/jbaruch/nanoclaw/blob/729991d9ac944245531f2f6c6108fe23bd03a20d/ops/jev-gateway/UPGRADES.md)
+documents the weekly upgrade check, judge and state schema. Verify the deployed
+revision and serving version in the gateway's deployment and upgrade records.
+An alias response identifies the concrete version in `X-Jev-Served-Model`.
+The cache keys on the requested alias, so an existing score can be reused
+for the rest of its seven-day lifetime after a gateway upgrade or rollback.
 Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
 (docstring, `route` and named constants);
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
@@ -45,7 +52,8 @@ the morning brief continues consuming that schema. The helper preserves
 user actions and geo-dismissed rows without network requests. It never
 changes Tier 1 approval or Tier 2 blocking.
 
-Before changing the pinned model, questions or routing thresholds, rerun
+The gate requests the served alias `jev`. The gateway owns model upgrade checks
+and rollback. Before changing the questions or routing thresholds, rerun
 the helper on candidates from the operator's labelled cohort. Retain the
 result artifact with the evaluated model and metadata projection. Summarize
 it through the co-shipped evaluator:
@@ -73,18 +81,18 @@ standing approval covering the question and model versions, score fields,
 thresholds, and action mapping. Review every flip and record the review in
 the PR. An incomplete replay blocks activation.
 
-Use coding-policy v0.10.96 or newer for `jev-replay.py` with long context
+Use coding-policy v0.10.150 or newer for `jev-replay.py` with long context
 and Noul-to-Choice comparison. Prepare separate version files for the fit
 and audience comparisons using the prior deployed questions and the
 revised definitions. Keep the old versions in standard context. For proposed versions using
-extended evidence, set `"long_context": true`. Use the pinned model from
+extended evidence, set `"long_context": true`. Use the gateway alias from
 `relevance-gate.py` and the definitions in `QUESTIONS` and
 `PROPOSED_QUESTIONS`. See the provider docstring for version-file routing
 fields. Each frozen JSON Lines case contains
 `{"id", "state"}` or `{"id", "old_state", "new_state"}` when evidence differs.
 Use the complete classifier state for each version.
 
-Run the provider's offline evaluation procedure with
+With the launcher’s gateway set in `JEV_ENDPOINT`, run the provider’s replay with
 `--old fit-old.json --new fit-new.json --cases cases.jsonl` for fit and
 `--old audience-old.json --new audience-new.json --cases cases.jsonl` for
 audience. Keep the reports with the frozen cases.

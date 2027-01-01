@@ -1,6 +1,6 @@
 schemaVersion: 1
 name: jbaruch/nanoclaw-conferences
-version: 0.2.41
+version: 0.2.43
 description: Finds open Java, AI and developer conference CFPs with source-aware Sessionize verification and persistent follow-up state.
 source:
   repository: https://github.com/jbaruch/nanoclaw-conferences

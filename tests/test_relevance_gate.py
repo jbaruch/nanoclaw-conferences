@@ -32,7 +32,8 @@ def provider_home():
 
 @pytest.fixture
 def gate(monkeypatch, provider_home):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "fixture-key")
+    monkeypatch.setenv("JEV_ENDPOINT", "http://gateway.invalid/v1/systemone")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
     monkeypatch.delenv("JEV_CLIENT_PATH", raising=False)
     monkeypatch.setattr(Path, "home", lambda: provider_home)
     monkeypatch.syspath_prepend(str(SCRIPTS))
@@ -453,7 +454,7 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
         requests.append(json.loads(body))
         assert not any("long-context" in key.lower() for key in headers)
         assert timeout == 30
-        return 200, json.dumps({"model": "jev-1.14.0", "answers": answer(0.35)}).encode()
+        return 200, json.dumps({"model": "jev", "answers": answer(0.35)}).encode()
 
     result = gate.score(
         {
@@ -470,7 +471,7 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
     assert fetched == ["https://conference.example"]
     assert requests == [
         {
-            "model": "jev-1.14.0",
+            "model": "jev",
             "questions": {
                 "fit": {
                     "type": "noul",
@@ -522,59 +523,51 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
     )
 
 
-@pytest.mark.parametrize(
-    "key,proxy,bypass,status,verdict",
-    [
-        ("fixture-key", "", "", 200, "open"),
-        ("", "http://proxy.example:8080", "othertypesafe.ai", 200, "open"),
-        ("", "http://proxy.example:8080", "", 401, "model"),
-        ("", "", "", None, "model"),
-        ("", "http://proxy.example:8080", ".typesafe.ai", None, "model"),
-        ("", "http://proxy.example:8080", "*", None, "model"),
-    ],
-)
-def test_typesafe_credential_and_proxy_routing(
-    gate, monkeypatch, key, proxy, bypass, status, verdict
-):
-    for name in tuple(os.environ):
-        if name.lower().endswith("_proxy"):
-            monkeypatch.delenv(name)
-    monkeypatch.setenv("HTTPS_PROXY", proxy)
-    monkeypatch.setenv("NO_PROXY", bypass)
-    monkeypatch.setattr(urllib.request, "getproxies", urllib.request.getproxies_environment)
-    if key:
-        monkeypatch.setenv("TYPESAFE_API_KEY", key)
-    else:
-        monkeypatch.delenv("TYPESAFE_API_KEY")
-    client = gate.load_jev()
-    monkeypatch.setattr(gate, "load_jev", lambda _: client)
-    requests = []
+def test_gateway_receives_the_request_without_a_key(gate, monkeypatch):
+    monkeypatch.setenv("TYPESAFE_API_KEY", "unused-key")
 
     def transport(url, body, headers, timeout):
-        assert status is not None, "keyless request reached the transport"
-        requests.append(headers.get("Authorization"))
-        return status, json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
+        assert url == "http://gateway.invalid/v1/systemone"
+        assert "Authorization" not in headers
+        return 200, json.dumps({"model": gate.MODEL, "answers": answer(0.95)}).encode()
 
-    monkeypatch.setattr(client, "urllib_transport", transport)
-    result = gate.score({"slug": "edition"}, "profile", "criteria")
-    assert requests == ([] if status is None else [f"Bearer {key}" if key else None])
-    assert result["verdict"] == verdict
-    if status is None:
-        assert "set TYPESAFE_API_KEY or configure OneCLI" in result["reason"]
-    if status == 401:
-        assert "no key was injected" in result["reason"]
+    result = gate.score({"slug": "edition"}, "profile", "criteria", transport=transport)
+    assert result["verdict"] == "open"
 
 
-def test_malformed_credential_falls_back_without_request(gate, monkeypatch):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "bad key")
+def test_unknown_gateway_alias_returns_candidate_for_review(gate):
+    requests = []
+
+    def reject_alias(url, body, headers, timeout):
+        requests.append((url, json.loads(body)["model"]))
+        return 404, b'{"error": "unknown model"}'
+
+    result = gate.score({"slug": "edition"}, "profile", "criteria", transport=reject_alias)
+    assert requests == [("http://gateway.invalid/v1/systemone", "jev")]
+    assert result["verdict"] == "model"
+    assert "HTTP 404" in result["reason"]
+
+
+def test_older_client_routes_to_sonnet_without_receiving_evidence(gate, tmp_path):
+    client = tmp_path / "legacy.py"
+    client.write_text("def ask(*args, **kwargs): raise AssertionError('unexpected request')\n")
+    result = gate.score({"slug": "edition"}, "profile", "criteria", client_path=client)
+    assert result["verdict"] == "model"
+    assert "lacks JEV_ENDPOINT support" in result["reason"]
+
+
+def test_missing_endpoint_with_legacy_credentials_routes_to_sonnet(gate, monkeypatch):
+    monkeypatch.delenv("JEV_ENDPOINT")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "unused-key")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
     result = gate.score(
         {"slug": "edition"},
         "profile",
         "criteria",
-        transport=lambda *_: pytest.fail("malformed credential reached the network"),
+        transport=lambda *_: pytest.fail("unexpected classifier request"),
     )
     assert result["verdict"] == "model"
-    assert "set TYPESAFE_API_KEY" in result["reason"]
+    assert "JEV_ENDPOINT is missing" in result["reason"]
 
 
 @pytest.mark.parametrize(

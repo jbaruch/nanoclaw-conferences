@@ -16,8 +16,8 @@ The SQLite `scores` table stores one record per edition slug.
 
 The key covers the current candidate evidence, submission link, edition date,
 deadline, current bounded website preview and its warning, speaker profile,
-relevance criteria, exact Jev questions, pinned model
-version, and routing thresholds. It stores only a digest of the profile and criteria.
+relevance criteria, exact Jev questions, requested model
+alias, and routing thresholds. It stores only a digest of the profile and criteria.
 After checking local exclusions, the gate fetches the preview and compares current
 inputs before using a record. A hit reuses the Jev judgment for up to seven days
 from scoring. Hits do not extend expiry. A miss asks Jev. Failed website previews
