@@ -31,6 +31,14 @@ installation sends the candidate to Sonnet with a recorded reason.
 
 The launcher supplies the Jev gateway in `JEV_ENDPOINT`. If it is missing,
 the gate returns the candidate to Sonnet without sending the evidence.
+Before merging the alias cutover, the foreman must confirm the worker endpoint
+targets the deployed gateway from nanoclaw#2174. Its
+[runbook](https://github.com/jbaruch/nanoclaw/blob/729991d9ac944245531f2f6c6108fe23bd03a20d/ops/jev-gateway/UPGRADES.md)
+documents the weekly upgrade check, judge and state schema. Verify the deployed
+revision and serving version in the gateway's deployment and upgrade records.
+An alias response identifies the concrete version in `X-Jev-Served-Model`.
+The cache keys on the requested alias, so an existing score can be reused
+for the rest of its seven-day lifetime after a gateway upgrade or rollback.
 Request and routing contracts live in `skills/check-cfps/scripts/relevance-gate.py`
 (docstring, `route` and named constants);
 website retrieval bounds live in the `skills/check-cfps/scripts/website_meta.py`
