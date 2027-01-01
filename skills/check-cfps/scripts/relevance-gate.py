@@ -40,8 +40,8 @@ from pathlib import Path
 import website_meta
 from relevance_questions import QUESTIONS
 
-# Renew monthly from /v1/models; rerun the labelled calibration before changing.
-MODEL = "jev-1.14.0"
+# The gateway owns model renewal and rollback for this alias (nanoclaw#2174).
+MODEL = "jev"
 HIGH_FIT = 0.85
 LOW_FIT = 0.35
 KIND_PROBABILITY = 0.80

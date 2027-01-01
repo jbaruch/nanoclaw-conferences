@@ -44,7 +44,8 @@ the morning brief continues consuming that schema. The helper preserves
 user actions and geo-dismissed rows without network requests. It never
 changes Tier 1 approval or Tier 2 blocking.
 
-Before changing the pinned model, questions or routing thresholds, rerun
+The gate requests the served alias `jev`. The gateway owns model upgrade checks
+and rollback. Before changing the questions or routing thresholds, rerun
 the helper on candidates from the operator's labelled cohort. Retain the
 result artifact with the evaluated model and metadata projection. Summarize
 it through the co-shipped evaluator:
@@ -76,7 +77,7 @@ Use coding-policy v0.10.150 or newer for `jev-replay.py` with long context
 and Noul-to-Choice comparison. Prepare separate version files for the fit
 and audience comparisons using the prior deployed questions and the
 revised definitions. Keep the old versions in standard context. For proposed versions using
-extended evidence, set `"long_context": true`. Use the pinned model from
+extended evidence, set `"long_context": true`. Use the gateway alias from
 `relevance-gate.py` and the definitions in `QUESTIONS` and
 `PROPOSED_QUESTIONS`. See the provider docstring for version-file routing
 fields. Each frozen JSON Lines case contains

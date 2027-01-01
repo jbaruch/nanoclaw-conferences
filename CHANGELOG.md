@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.2.42 — 2026-12-30
+## 0.2.43 — 2027-01-01
 
-- Use the Jev gateway for CFP relevance and send unavailable classifications to Sonnet.
+- Ask the gateway for `jev` when scoring CFP relevance and route unavailable answers to Sonnet.
+
+## 0.2.42 — 2027-01-01
+
+- Update the offline CFP test provider to coding-policy v0.10.150.
 
 ## 0.2.41 — 2026-12-30
 

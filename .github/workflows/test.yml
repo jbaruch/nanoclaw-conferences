@@ -39,6 +39,7 @@ jobs:
           scratch=$(mktemp -d "$RUNNER_TEMP/cfp-jev.XXXXXX")
           export ACR_STATE_HOME="$scratch/state"
           mkdir "$scratch/provider"
+          # Review the provider pin monthly and after Jev contract changes.
           "$RUNNER_TEMP/acr" install github:jbaruch/coding-policy@v0.10.150 --project "$scratch/provider" \
             --agent codex --freshness none --non-interactive
           echo "CFP_JEV_TEST_HOME=$scratch/provider" >> "$GITHUB_ENV"

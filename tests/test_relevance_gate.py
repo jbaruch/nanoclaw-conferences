@@ -454,7 +454,7 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
         requests.append(json.loads(body))
         assert not any("long-context" in key.lower() for key in headers)
         assert timeout == 30
-        return 200, json.dumps({"model": "jev-1.14.0", "answers": answer(0.35)}).encode()
+        return 200, json.dumps({"model": "jev", "answers": answer(0.35)}).encode()
 
     result = gate.score(
         {
@@ -471,7 +471,7 @@ def test_v1_request_routes_missing_page_evidence_to_sonnet(
     assert fetched == ["https://conference.example"]
     assert requests == [
         {
-            "model": "jev-1.14.0",
+            "model": "jev",
             "questions": {
                 "fit": {
                     "type": "noul",
@@ -533,6 +533,19 @@ def test_gateway_receives_the_request_without_a_key(gate, monkeypatch):
 
     result = gate.score({"slug": "edition"}, "profile", "criteria", transport=transport)
     assert result["verdict"] == "open"
+
+
+def test_unknown_gateway_alias_returns_candidate_for_review(gate):
+    requests = []
+
+    def reject_alias(url, body, headers, timeout):
+        requests.append((url, json.loads(body)["model"]))
+        return 404, b'{"error": "unknown model"}'
+
+    result = gate.score({"slug": "edition"}, "profile", "criteria", transport=reject_alias)
+    assert requests == [("http://gateway.invalid/v1/systemone", "jev")]
+    assert result["verdict"] == "model"
+    assert "HTTP 404" in result["reason"]
 
 
 def test_older_client_routes_to_sonnet_without_receiving_evidence(gate, tmp_path):
