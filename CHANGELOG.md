@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.42 — 2027-01-01
+
+- Update the offline CFP test provider to coding-policy v0.10.150.
+
 ## 0.2.41 — 2026-12-30
 
 - chore(deps): update jbaruch/coding-policy digest to 425b337
